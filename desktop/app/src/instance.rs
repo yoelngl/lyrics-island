@@ -7,9 +7,7 @@ use std::path::PathBuf;
 
 use winit::event_loop::EventLoopProxy;
 
-use crate::AppEvent;
-#[cfg(unix)]
-use crate::Action;
+use crate::{Action, AppEvent};
 
 pub struct InstanceGuard {
     #[cfg(unix)]
@@ -18,6 +16,9 @@ pub struct InstanceGuard {
     listener: Option<UnixListener>,
     #[cfg(windows)]
     _lock_file: std::fs::File,
+    /// Auto-reset events a second launch signals (`[show island, open settings]`); the waiter thread takes them.
+    #[cfg(windows)]
+    events: Option<[windows::Win32::Foundation::HANDLE; 2]>,
 }
 
 impl InstanceGuard {
@@ -29,8 +30,7 @@ impl InstanceGuard {
         }
         #[cfg(windows)]
         {
-            let _ = open_settings_on_existing;
-            try_lock_windows()
+            try_lock_windows(open_settings_on_existing)
         }
     }
 
@@ -42,14 +42,38 @@ impl InstanceGuard {
                 for conn in listener.incoming().flatten() {
                     let mut buf = String::new();
                     let _ = conn.take(64).read_to_string(&mut buf);
-                    if buf.trim() == "settings" {
-                        let _ = proxy.send_event(AppEvent::Action(Action::OpenSettings));
-                    }
+                    // A plain second launch (app menu, launcher) only reveals a hidden island.
+                    let action = match buf.trim() {
+                        "show" => Action::ShowIsland,
+                        "settings" => Action::OpenSettings,
+                        _ => continue,
+                    };
+                    let _ = proxy.send_event(AppEvent::Action(action));
                 }
             });
         }
         #[cfg(windows)]
-        let _ = proxy;
+        if let Some(events) = self.events.take() {
+            use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+            use windows::Win32::System::Threading::{WaitForMultipleObjects, INFINITE};
+            // HANDLE wraps a raw pointer (not Send); the events live until process exit.
+            let raw = events.map(|h| h.0 as usize);
+            let _ = std::thread::Builder::new().name("instance-ipc".into()).spawn(move || {
+                let handles = raw.map(|r| HANDLE(r as *mut _));
+                loop {
+                    let action = match unsafe { WaitForMultipleObjects(&handles, false, INFINITE) }.0
+                        .wrapping_sub(WAIT_OBJECT_0.0)
+                    {
+                        0 => Action::ShowIsland,
+                        1 => Action::OpenSettings,
+                        _ => return,
+                    };
+                    if proxy.send_event(AppEvent::Action(action)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -69,7 +93,7 @@ fn try_lock_unix(path: &PathBuf, open_settings_on_existing: bool) -> Option<Inst
 
     if let Ok(mut stream) = UnixStream::connect(path) {
         let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
-        let msg: &[u8] = if open_settings_on_existing { b"settings\n" } else { b"noop\n" };
+        let msg: &[u8] = if open_settings_on_existing { b"settings\n" } else { b"show\n" };
         let _ = stream.write_all(msg);
         eprintln!("lyrics-island: already running");
         return None;
@@ -96,8 +120,17 @@ impl Drop for InstanceGuard {
 }
 
 #[cfg(windows)]
-fn try_lock_windows() -> Option<InstanceGuard> {
+const SHOW_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\LyricsIslandShowIsland");
+#[cfg(windows)]
+const SETTINGS_EVENT: windows::core::PCWSTR = windows::core::w!("Local\\LyricsIslandOpenSettings");
+
+#[cfg(windows)]
+fn try_lock_windows(open_settings_on_existing: bool) -> Option<InstanceGuard> {
     use std::os::windows::fs::OpenOptionsExt;
+
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{CreateEventW, OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+
     let dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("lyrics-island");
@@ -110,8 +143,19 @@ fn try_lock_windows() -> Option<InstanceGuard> {
         .share_mode(0)
         .open(&path)
     {
-        Ok(file) => Some(InstanceGuard { _lock_file: file }),
+        Ok(file) => {
+            let create = |name| unsafe { CreateEventW(None, false, false, name) }.ok();
+            let events = create(SHOW_EVENT).zip(create(SETTINGS_EVENT)).map(|(a, b)| [a, b]);
+            Some(InstanceGuard { _lock_file: file, events })
+        }
         Err(_) => {
+            let name = if open_settings_on_existing { SETTINGS_EVENT } else { SHOW_EVENT };
+            if let Ok(h) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, name) } {
+                unsafe {
+                    let _ = SetEvent(h);
+                    let _ = CloseHandle(h);
+                }
+            }
             eprintln!("lyrics-island: already running");
             None
         }

@@ -1,16 +1,9 @@
 //! Companion settings panel for Lyrics Island.
 //!
-//! Design read: desktop configuration companion for music listeners, monochrome Light/Dark
-//! palette aligned with the island pill, dial ENERGY 1 / RHYTHM 2 / MOTION 2.
-//! Purpose notes (R-31):
-//! - Monochrome surfaces (#0E0E10 dark, #FFFFFF light) keep focus on active lyrics overlays
-//!   while meeting WCAG AA contrast (>= 4.5:1 text, >= 3.6:1 control boundaries).
-//! - Single accent (#60A5FA dark with #090D16 ink; #1D4ED8 light with #FFFFFF ink) is reserved
-//!   strictly for active selection, switch-on state, caret, and the 2px keyboard focus ring.
-//! - Section rhythm varies by task: segmented theme bar, grouped preference rows, wide offset
-//!   stepping bar, dynamic folder list + path form, and inline shortcut capture rows.
-//! - Responsive reflow stacks labels above full-width controls below 460 logical px so narrow
-//!   windows never clip or collide.
+//! One system: neutral surfaces (window, card, control fill) with hairline borders, one blue accent
+//! reserved for switch-on, caret and the 2px focus ring, radii 12 (cards) / 8 (controls) / 6 (segments),
+//! spacing on a 4/8/12/16/24 scale, sentence-case labels, secondary text >= 4.5:1 on cards.
+//! Below 460 logical px labels stack above full-width controls so narrow windows never clip.
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +17,8 @@ use super::rrect;
 use super::text::{style, Clip, Label, Rgba, Style, Text};
 use crate::config::{Config, Hotkeys};
 use crate::hotkeys::format_shortcut;
-use crate::model::{PlayerChoice, Theme, UiAction};
+use crate::media::players::{self, Seen};
+use crate::model::{PlayerChoice, PlayerEntry, Theme, UiAction};
 
 pub const DEFAULT_W: f32 = 520.0;
 pub const DEFAULT_H: f32 = 640.0;
@@ -34,15 +28,20 @@ pub const MIN_H: f32 = 460.0;
 const HEADER_H: f32 = 56.0;
 const NARROW_W: f32 = 460.0;
 const SCROLL_MARGIN: f32 = 18.0;
+/// Space above a section heading, and the heading's own block (text + gap to its card).
+const SECTION_GAP: f32 = 28.0;
+const SECTION_HEAD_H: f32 = 30.0;
+const R_CARD: f32 = 12.0;
+const R_CTRL: f32 = 8.0;
 
-const HEADER_TITLE: Style = style(15.0, 20.0, 700);
-const HEADER_SUB: Style = style(12.0, 16.0, 400);
-const SECTION_HEAD: Style = style(13.5, 18.0, 700);
-const ROW_TITLE: Style = style(13.5, 18.0, 500);
-const ROW_SUB: Style = style(12.0, 16.5, 400);
-const CTRL_TEXT: Style = style(12.5, 17.0, 600);
-const INPUT_TEXT: Style = style(12.5, 17.0, 400);
-const VALUE_TEXT: Style = style(13.0, 18.0, 600);
+const HEADER_TITLE: Style = style(16.0, 20.0, 700);
+const HEADER_SUB: Style = style(12.5, 16.0, 400);
+const SECTION_HEAD: Style = style(14.5, 18.0, 700);
+const ROW_TITLE: Style = style(14.0, 18.0, 500);
+const ROW_SUB: Style = style(12.5, 16.5, 400);
+const CTRL_TEXT: Style = style(13.0, 17.0, 500);
+const INPUT_TEXT: Style = style(13.0, 17.0, 400);
+const VALUE_TEXT: Style = style(13.5, 18.0, 500);
 
 const HOTKEY_LABELS: [&str; 7] = [
     "Show or hide island",
@@ -57,6 +56,9 @@ const HOTKEY_LABELS: [&str; 7] = [
 const LRC_EMPTY_STATE: &str = "No extra folders configured. Local .lrc files next to audio files load automatically; add a folder below to search Artist - Title.lrc.";
 const CAPTURE_PROMPT: &str = "Press keys... (Esc cancel, Backspace disable)";
 const POS_RESET_STATUS: &str = "Status: Window positions reset to defaults";
+const PLAYERS_INTRO: &str = "Lyrics show for the apps and websites switched on. Higher in the list wins when several play.";
+const PLAYER_PLACEHOLDER: &str = "App name, e.g. VLC";
+const PLAYER_HINT_SUB: &str = "Running now, not followed";
 
 fn lrc_placeholder() -> &'static str {
     if cfg!(windows) {
@@ -70,8 +72,15 @@ fn lrc_placeholder() -> &'static str {
 struct Palette {
     bg: Color,
     bg_rgba: Rgba,
+    /// Text field fill: sunken in dark, white in light.
+    input_rgba: Rgba,
+    /// Card surface.
     elevated_rgba: Rgba,
+    /// Resting fill of buttons, steppers, selectors and the segmented track.
+    ctrl_rgba: Rgba,
     hover_rgba: Rgba,
+    /// Selected theme segment.
+    seg_active: Rgba,
     divider: Rgba,
     ctrl_border: Rgba,
     switch_off_bg: Rgba,
@@ -88,44 +97,49 @@ struct Palette {
 impl Palette {
     fn dark() -> Self {
         Self {
-            bg: Color::from_rgba8(0x0E, 0x0E, 0x10, 0xFF),
-            bg_rgba: Rgba::rgba8(0x0E, 0x0E, 0x10, 1.0),
-            elevated_rgba: Rgba::rgba8(0x18, 0x18, 0x1C, 1.0),
-            hover_rgba: Rgba::rgba8(0x23, 0x23, 0x29, 1.0),
-            divider: Rgba::rgba8(0x34, 0x34, 0x3D, 1.0),
-            // #71717A achieves 3.99:1 on #0E0E10 and 3.66:1 on #18181C (WCAG 1.4.11 >= 3:1).
-            ctrl_border: Rgba::rgba8(0x71, 0x71, 0x7A, 1.0),
-            switch_off_bg: Rgba::rgba8(0x27, 0x27, 0x2A, 1.0),
+            bg: Color::from_rgba8(0x11, 0x11, 0x13, 0xFF),
+            bg_rgba: Rgba::rgba8(0x11, 0x11, 0x13, 1.0),
+            input_rgba: Rgba::rgba8(0x11, 0x11, 0x13, 1.0),
+            elevated_rgba: Rgba::rgba8(0x1A, 0x1A, 0x1D, 1.0),
+            ctrl_rgba: Rgba::rgba8(0x25, 0x25, 0x29, 1.0),
+            hover_rgba: Rgba::rgba8(0x30, 0x30, 0x35, 1.0),
+            seg_active: Rgba::rgba8(0x3C, 0x3C, 0x43, 1.0),
+            divider: Rgba::rgba8(0x2A, 0x2A, 0x2F, 1.0),
+            ctrl_border: Rgba::rgba8(0x38, 0x38, 0x3F, 1.0),
+            switch_off_bg: Rgba::rgba8(0x3C, 0x3C, 0x43, 1.0),
             switch_off_knob: Rgba::rgba8(0xE4, 0xE4, 0xE7, 1.0),
-            text_primary: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            text_secondary: Rgba::rgba8(0xA1, 0xA1, 0xAA, 1.0),
-            accent: Rgba::rgba8(0x60, 0xA5, 0xFA, 1.0),
-            // Dark ink on #60A5FA achieves 7.64:1 contrast.
-            on_accent: Rgba::rgba8(0x09, 0x0D, 0x16, 1.0),
-            error: Rgba::rgba8(0xFC, 0xA5, 0xA5, 1.0),
-            success: Rgba::rgba8(0x6E, 0xE7, 0xB7, 1.0),
-            scrollbar: Rgba::rgba8(0x71, 0x71, 0x7A, 0.8),
+            text_primary: Rgba::rgba8(0xED, 0xED, 0xEF, 1.0),
+            // 6.6:1 on the card.
+            text_secondary: Rgba::rgba8(0x9E, 0x9E, 0xA7, 1.0),
+            accent: Rgba::rgba8(0x4C, 0x8D, 0xF6, 1.0),
+            on_accent: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
+            error: Rgba::rgba8(0xF8, 0x8A, 0x8A, 1.0),
+            success: Rgba::rgba8(0x6E, 0xD8, 0x9B, 1.0),
+            scrollbar: Rgba::rgba8(0x55, 0x55, 0x5E, 0.9),
         }
     }
 
     fn light() -> Self {
         Self {
-            bg: Color::from_rgba8(0xFF, 0xFF, 0xFF, 0xFF),
-            bg_rgba: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            elevated_rgba: Rgba::rgba8(0xF4, 0xF4, 0xF5, 1.0),
-            hover_rgba: Rgba::rgba8(0xE4, 0xE4, 0xE7, 1.0),
-            divider: Rgba::rgba8(0xC4, 0xC4, 0xCC, 1.0),
-            // #71717A achieves 4.83:1 on #FFFFFF and 4.40:1 on #F4F4F5.
-            ctrl_border: Rgba::rgba8(0x71, 0x71, 0x7A, 1.0),
-            switch_off_bg: Rgba::rgba8(0x71, 0x71, 0x7A, 1.0),
+            bg: Color::from_rgba8(0xF3, 0xF3, 0xF5, 0xFF),
+            bg_rgba: Rgba::rgba8(0xF3, 0xF3, 0xF5, 1.0),
+            input_rgba: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
+            elevated_rgba: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
+            ctrl_rgba: Rgba::rgba8(0xF1, 0xF1, 0xF4, 1.0),
+            hover_rgba: Rgba::rgba8(0xE6, 0xE6, 0xEB, 1.0),
+            seg_active: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
+            divider: Rgba::rgba8(0xE7, 0xE7, 0xEB, 1.0),
+            ctrl_border: Rgba::rgba8(0xD4, 0xD4, 0xDB, 1.0),
+            switch_off_bg: Rgba::rgba8(0xD4, 0xD4, 0xDB, 1.0),
             switch_off_knob: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            text_primary: Rgba::rgba8(0x11, 0x11, 0x13, 1.0),
-            text_secondary: Rgba::rgba8(0x52, 0x52, 0x5B, 1.0),
-            accent: Rgba::rgba8(0x1D, 0x4E, 0xD8, 1.0),
+            text_primary: Rgba::rgba8(0x18, 0x18, 0x1B, 1.0),
+            // 6.4:1 on white.
+            text_secondary: Rgba::rgba8(0x5E, 0x5E, 0x67, 1.0),
+            accent: Rgba::rgba8(0x25, 0x63, 0xEB, 1.0),
             on_accent: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
             error: Rgba::rgba8(0xB9, 0x1C, 0x1C, 1.0),
             success: Rgba::rgba8(0x15, 0x80, 0x3D, 1.0),
-            scrollbar: Rgba::rgba8(0x71, 0x71, 0x7A, 0.75),
+            scrollbar: Rgba::rgba8(0xB8, 0xB8, 0xC0, 0.9),
         }
     }
 }
@@ -193,6 +207,13 @@ enum ControlId {
     OffsetP250,
     MediaSource,
     ToggleAutostart,
+    TogglePlayer(usize),
+    /// Custom entries only; built-ins can just be switched off.
+    RemovePlayer(usize),
+    /// Index into the detected `Settings::players`.
+    AddPlayerHint(usize),
+    PlayerInput,
+    AddPlayer,
     RemoveLrcDir(usize),
     LrcInput,
     AddLrcDir,
@@ -250,8 +271,9 @@ struct Layout {
     controls: Vec<ControlBox>,
 
     sec_appearance_y: f32,
-    theme_card: RectL,
     theme_label_y: f32,
+    /// Track behind the three theme segments.
+    theme_track: RectL,
 
     app_card: RectL,
     row_island_y: f32,
@@ -277,6 +299,15 @@ struct Layout {
     row_media_h: f32,
     row_autostart_y: f32,
     row_autostart_h: f32,
+
+    sec_players_y: f32,
+    players_card: RectL,
+    players_intro_y: f32,
+    player_rows: Vec<(f32, f32)>,
+    /// (index into `Settings::players`, row y, row h).
+    player_hint_rows: Vec<(usize, f32, f32)>,
+    players_form_y: f32,
+    players_feedback_y: Option<f32>,
 
     sec_lrc_y: f32,
     lrc_card: RectL,
@@ -318,6 +349,8 @@ pub struct Settings {
 
     folder_input: String,
     lrc_feedback: Option<Feedback>,
+    player_input: String,
+    players_feedback: Option<Feedback>,
     positions_status: Option<String>,
     media_status: Option<String>,
     hotkey_status: Option<String>,
@@ -341,6 +374,8 @@ impl Settings {
             focus: None,
             folder_input: String::new(),
             lrc_feedback: None,
+            player_input: String::new(),
+            players_feedback: None,
             positions_status: None,
             media_status: None,
             hotkey_status: None,
@@ -446,7 +481,7 @@ impl Settings {
         }
 
         let Some(id) = hit else {
-            let had_input_focus = self.focus == Some(ControlId::LrcInput);
+            let had_input_focus = self.text_input_focused();
             if had_input_focus {
                 self.focus = None;
             }
@@ -512,6 +547,7 @@ impl Settings {
 
         self.render_appearance(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
         self.render_timing(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
+        self.render_players(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
         self.render_lrc_dirs(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
         self.render_hotkeys(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
 
@@ -522,7 +558,7 @@ impl Settings {
             let thumb_h = ((body_h / layout.content_h) * track_h).clamp(28.0, track_h);
             let frac = if max_scroll > 0.0 { (self.scroll_y / max_scroll).clamp(0.0, 1.0) } else { 0.0 };
             let thumb_y = HEADER_H + 6.0 + frac * (track_h - thumb_h);
-            let thumb_x = win_w - if layout.narrow { 6.5 } else { 8.5 };
+            let thumb_x = win_w - if layout.narrow { 6.0 } else { 9.0 };
             fill_rrect(
                 pm,
                 RectL::new(thumb_x, thumb_y, 4.0, thumb_h).scaled(scale, 0.0),
@@ -580,9 +616,9 @@ impl Settings {
             return (Vec::new(), false, false);
         }
 
-        // Priority 2: Escape clears folder input focus, or closes the window when idle.
+        // Priority 2: Escape clears text input focus, or closes the window when idle.
         if *logical_key == Key::Named(NamedKey::Escape) {
-            if self.focus == Some(ControlId::LrcInput) {
+            if self.text_input_focused() {
                 self.focus = None;
                 return (Vec::new(), false, true);
             }
@@ -622,66 +658,53 @@ impl Settings {
             return (Vec::new(), false, moved);
         }
 
-        // Priority 4: typing, pasting, Backspace, and Enter inside the .lrc folder input.
-        if self.focus == Some(ControlId::LrcInput) {
+        // Priority 4: typing, pasting, Backspace, and Enter inside a text input.
+        if self.text_input_focused() {
+            let lrc = self.focus == Some(ControlId::LrcInput);
             if *logical_key == Key::Named(NamedKey::Enter) {
-                return self.submit_lrc_folder(win_h);
-            }
-            if *logical_key == Key::Named(NamedKey::Backspace) {
-                if mods.control_key() {
-                    self.folder_input.clear();
-                } else {
-                    self.folder_input.pop();
-                }
-                if matches!(self.lrc_feedback, Some(Feedback::Error(_))) {
-                    self.lrc_feedback = None;
-                }
-                return (Vec::new(), false, true);
-            }
-            if *logical_key == Key::Named(NamedKey::Delete) {
-                self.folder_input.clear();
-                if matches!(self.lrc_feedback, Some(Feedback::Error(_))) {
-                    self.lrc_feedback = None;
-                }
-                return (Vec::new(), false, true);
+                return if lrc { self.submit_lrc_folder(win_h) } else { self.submit_player_input(win_h) };
             }
             let is_paste_v = (mods.control_key() || mods.super_key())
                 && (physical_key == PhysicalKey::Code(KeyCode::KeyV)
                     || matches!(logical_key, Key::Character(s) if s.eq_ignore_ascii_case("v")));
-            if is_paste_v {
-                if let Some(clip_str) = read_clipboard_text() {
-                    self.folder_input.push_str(&clip_str);
-                    if matches!(self.lrc_feedback, Some(Feedback::Error(_))) {
-                        self.lrc_feedback = None;
-                    }
-                    return (Vec::new(), false, true);
+            let pasted = if is_paste_v { read_clipboard_text() } else { None };
+            let (buf, feedback) = if lrc {
+                (&mut self.folder_input, &mut self.lrc_feedback)
+            } else {
+                (&mut self.player_input, &mut self.players_feedback)
+            };
+            let edited = if *logical_key == Key::Named(NamedKey::Backspace) {
+                if mods.control_key() {
+                    buf.clear();
+                } else {
+                    buf.pop();
                 }
-                return (Vec::new(), false, false);
-            }
-            if !mods.control_key() && !mods.super_key() {
-                let mut appended = false;
+                true
+            } else if *logical_key == Key::Named(NamedKey::Delete) {
+                buf.clear();
+                true
+            } else if is_paste_v {
+                pasted.is_some_and(|s| {
+                    buf.push_str(&s);
+                    true
+                })
+            } else if !mods.control_key() && !mods.super_key() {
+                let before = buf.len();
                 if let Some(s) = text {
-                    for ch in s.chars().filter(|c| !c.is_control()) {
-                        self.folder_input.push(ch);
-                        appended = true;
-                    }
+                    buf.extend(s.chars().filter(|c| !c.is_control()));
                 } else if *logical_key == Key::Named(NamedKey::Space) {
-                    self.folder_input.push(' ');
-                    appended = true;
+                    buf.push(' ');
                 } else if let Key::Character(s) = logical_key {
-                    for ch in s.chars().filter(|c| !c.is_control()) {
-                        self.folder_input.push(ch);
-                        appended = true;
-                    }
+                    buf.extend(s.chars().filter(|c| !c.is_control()));
                 }
-                if appended {
-                    if matches!(self.lrc_feedback, Some(Feedback::Error(_))) {
-                        self.lrc_feedback = None;
-                    }
-                    return (Vec::new(), false, true);
-                }
+                buf.len() != before
+            } else {
+                false
+            };
+            if edited && matches!(feedback, Some(Feedback::Error(_))) {
+                *feedback = None;
             }
-            return (Vec::new(), false, false);
+            return (Vec::new(), false, edited);
         }
 
         // Home / End scroll when not editing text.
@@ -824,6 +847,38 @@ impl Settings {
                 self.autostart_error = None;
                 (vec![UiAction::SetAutostart(self.autostart)], false, true)
             }
+            ControlId::TogglePlayer(idx) => {
+                let Some(p) = self.cfg.players.get_mut(idx) else { return (Vec::new(), false, false) };
+                p.enabled = !p.enabled;
+                self.players_feedback = None;
+                (vec![UiAction::SetPlayers(self.cfg.players.clone())], false, true)
+            }
+            ControlId::RemovePlayer(idx) => {
+                if self.cfg.players.get(idx).is_none_or(|p| players::builtin(&p.name).is_some()) {
+                    return (Vec::new(), false, false);
+                }
+                let removed = self.cfg.players.remove(idx);
+                self.players_feedback = Some(Feedback::Status(format!("Status: Removed {}", removed.name)));
+                if self.focus == Some(ControlId::RemovePlayer(idx)) {
+                    // Built-ins always remain, so a row is left to land on.
+                    self.focus = Some(ControlId::TogglePlayer(idx.min(self.cfg.players.len() - 1)));
+                }
+                let layout = self.compute_layout(self.last_win_w);
+                self.scroll_y = self.scroll_y.clamp(0.0, layout.max_scroll(win_h));
+                (vec![UiAction::SetPlayers(self.cfg.players.clone())], false, true)
+            }
+            ControlId::AddPlayerHint(i) => {
+                let Some(name) = self.players.get(i).map(|p| p.name.clone()) else {
+                    return (Vec::new(), false, false);
+                };
+                // The hint row disappears once followed; keep focus on the new entry instead.
+                if self.focus == Some(id) {
+                    self.focus = Some(ControlId::TogglePlayer(self.cfg.players.len()));
+                }
+                self.add_player(&name, win_h)
+            }
+            ControlId::PlayerInput => (Vec::new(), false, true),
+            ControlId::AddPlayer => self.submit_player_input(win_h),
             ControlId::RemoveLrcDir(idx) => {
                 if idx < self.cfg.lrc_dirs.len() {
                     self.cfg.lrc_dirs.remove(idx);
@@ -969,6 +1024,64 @@ impl Settings {
         (vec![UiAction::SetLrcDirs(self.cfg.lrc_dirs.clone())], false, true)
     }
 
+    fn submit_player_input(&mut self, win_h: f32) -> (Vec<UiAction>, bool, bool) {
+        let name = std::mem::take(&mut self.player_input);
+        let res = self.add_player(&name, win_h);
+        if res.0.is_empty() {
+            self.player_input = name;
+        }
+        res
+    }
+
+    /// Adds a custom entry, or switches an existing entry of that name back on.
+    fn add_player(&mut self, name: &str, win_h: f32) -> (Vec<UiAction>, bool, bool) {
+        let name = name.trim();
+        let key = players::normalize(name);
+        let existing = self.cfg.players.iter_mut().find(|p| players::normalize(&p.name) == key);
+        let actions = match existing {
+            _ if key.is_empty() => {
+                self.players_feedback = Some(Feedback::Error("Error: enter an app name".into()));
+                Vec::new()
+            }
+            Some(p) if p.enabled => {
+                self.players_feedback = Some(Feedback::Error(format!("Error: {} is already in the list", p.name)));
+                Vec::new()
+            }
+            Some(p) => {
+                p.enabled = true;
+                self.players_feedback = Some(Feedback::Status(format!("Status: Switched {} on", p.name)));
+                vec![UiAction::SetPlayers(self.cfg.players.clone())]
+            }
+            None => {
+                self.cfg.players.push(PlayerEntry { name: name.to_owned(), enabled: true });
+                self.players_feedback = Some(Feedback::Status(format!("Status: Added {name}")));
+                vec![UiAction::SetPlayers(self.cfg.players.clone())]
+            }
+        };
+        let layout = self.compute_layout(self.last_win_w);
+        self.ensure_focused_visible(&layout, win_h);
+        (actions, false, true)
+    }
+
+    /// Running apps no entry covers, as indices into `players`. Browsers are left out: following a whole
+    /// browser would catch every video, so websites are added by name instead.
+    fn player_hints(&self) -> impl Iterator<Item = usize> + '_ {
+        self.players
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                let seen = Seen { id: &p.id, name: &p.name, titles: &[] };
+                !p.followed
+                    && players::browser_token(&p.id, &p.name).is_none()
+                    && !self.cfg.players.iter().any(|e| players::entry_match(e, &seen).is_some())
+            })
+            .map(|(i, _)| i)
+    }
+
+    fn text_input_focused(&self) -> bool {
+        matches!(self.focus, Some(ControlId::LrcInput | ControlId::PlayerInput))
+    }
+
     fn ensure_focused_visible(&mut self, layout: &Layout, win_h: f32) {
         let Some(focused) = self.focus else { return };
         let Some(ctrl) = layout.find(focused) else { return };
@@ -1038,10 +1151,10 @@ impl Settings {
     fn compute_layout(&self, win_w: f32) -> Layout {
         let w = sanitize_w(win_w);
         let narrow = w < NARROW_W;
-        let pad_x = if narrow { 14.0 } else { 20.0 };
+        let pad_x = if narrow { 16.0 } else { 24.0 };
         let card_w = (w - 2.0 * pad_x).max(200.0);
-        let inner_x = pad_x + 12.0;
-        let inner_w = (card_w - 24.0).max(176.0);
+        let inner_x = pad_x + 16.0;
+        let inner_w = (card_w - 32.0).max(176.0);
 
         let mut controls = Vec::with_capacity(28 + self.cfg.lrc_dirs.len());
         controls.push(ControlBox {
@@ -1051,20 +1164,20 @@ impl Settings {
             hit: close_hit_rect(w),
         });
 
-        let mut y = 16.0;
+        let mut y = 20.0;
 
         // 1. Appearance
         let sec_appearance_y = y;
-        y += 26.0;
+        y += SECTION_HEAD_H;
 
-        let theme_card_y = y;
-        let (theme_card_h, theme_label_y, seg_x, seg_y, seg_total_w) = if narrow {
-            (82.0, theme_card_y + 10.0, inner_x, theme_card_y + 36.0, inner_w)
+        let theme_row_y = y;
+        let (theme_row_h, theme_label_y, seg_x, seg_y, seg_total_w) = if narrow {
+            (86.0, theme_row_y + 12.0, inner_x + 3.0, theme_row_y + 40.0, inner_w - 6.0)
         } else {
-            let sw = 240.0f32.min(inner_w);
-            (52.0, theme_card_y + 17.0, inner_x + inner_w - sw, theme_card_y + 8.0, sw)
+            let sw = 246.0f32.min(inner_w);
+            (52.0, theme_row_y + 17.0, inner_x + inner_w - sw - 3.0, theme_row_y + 8.0, sw)
         };
-        let seg_gap = 6.0;
+        let seg_gap = 2.0;
         let seg_w = ((seg_total_w - 2.0 * seg_gap) / 3.0).max(48.0);
         for (i, id) in
             [ControlId::ThemeSystem, ControlId::ThemeDark, ControlId::ThemeLight].into_iter().enumerate()
@@ -1077,32 +1190,28 @@ impl Settings {
                 hit: RectL::new(sx, seg_y - 4.0, seg_w, 44.0),
             });
         }
-        let theme_card = RectL::new(pad_x, theme_card_y, card_w, theme_card_h);
-        y += theme_card_h + 10.0;
+        let theme_track = RectL::new(seg_x, seg_y, seg_total_w, 36.0).inflate(3.0);
+        y += theme_row_h + 1.0;
 
-        let app_card_y = y;
+        let app_card_y = theme_row_y;
         let toggle_w = 82.0;
 
         let row_island_y = y;
-        push_toggle_control(&mut controls, ControlId::ToggleIsland, narrow, inner_x, inner_w, toggle_w, y);
-        y += if narrow { 78.0 } else { 49.0 };
+        push_toggle_control(&mut controls, ControlId::ToggleIsland, inner_x, inner_w, toggle_w, y);
+        y += 49.0;
 
         let row_desktop_y = y;
-        push_toggle_control(&mut controls, ControlId::ToggleDesktop, narrow, inner_x, inner_w, toggle_w, y);
-        y += if narrow { 78.0 } else { 49.0 };
+        push_toggle_control(&mut controls, ControlId::ToggleDesktop, inner_x, inner_w, toggle_w, y);
+        y += 49.0;
 
         let row_karaoke_y = y;
-        push_toggle_control(&mut controls, ControlId::ToggleKaraoke, narrow, inner_x, inner_w, toggle_w, y);
-        y += if narrow { 78.0 } else { 49.0 };
+        push_toggle_control(&mut controls, ControlId::ToggleKaraoke, inner_x, inner_w, toggle_w, y);
+        y += 49.0;
 
         let row_click_y = y;
-        let row_click_h = if narrow { 112.0 } else { 68.0 };
+        let row_click_h = 68.0;
         {
-            let (vx, vy) = if narrow {
-                (inner_x, row_click_y + 68.0)
-            } else {
-                (inner_x + inner_w - toggle_w, row_click_y + (row_click_h - 36.0) / 2.0)
-            };
+            let (vx, vy) = (inner_x + inner_w - toggle_w, row_click_y + (row_click_h - 36.0) / 2.0);
             controls.push(ControlBox {
                 id: ControlId::ToggleClickThrough,
                 in_header: false,
@@ -1173,9 +1282,9 @@ impl Settings {
         let app_card = RectL::new(pad_x, app_card_y, card_w, y - app_card_y);
 
         // 2. Timing & Playback
-        y += 20.0;
+        y += SECTION_GAP;
         let sec_timing_y = y;
-        y += 26.0;
+        y += SECTION_HEAD_H;
 
         let timing_card_y = y;
         let row_offset_y = y;
@@ -1280,87 +1389,79 @@ impl Settings {
         } else {
             0.0
         };
-        let row_auto_base = if narrow { 78.0 } else { 48.0 };
-        let row_autostart_h = row_auto_base + auto_extra;
-        push_toggle_control(
-            &mut controls,
-            ControlId::ToggleAutostart,
-            narrow,
-            inner_x,
-            inner_w,
-            toggle_w,
-            row_autostart_y,
-        );
+        let row_autostart_h = 48.0 + auto_extra;
+        push_toggle_control(&mut controls, ControlId::ToggleAutostart, inner_x, inner_w, toggle_w, row_autostart_y);
         y += row_autostart_h;
         let timing_card = RectL::new(pad_x, timing_card_y, card_w, y - timing_card_y);
 
-        // 3. Local Lyrics Folders (.lrc)
-        y += 20.0;
+        // 3. Players
+        y += SECTION_GAP;
+        let sec_players_y = y;
+        y += SECTION_HEAD_H;
+        let players_card_y = y;
+        let players_intro_y = y + 12.0;
+        y += if narrow { 64.0 } else { 58.0 } + 1.0;
+        let mut player_rows = Vec::with_capacity(self.cfg.players.len());
+        for (idx, p) in self.cfg.players.iter().enumerate() {
+            let rh = 58.0;
+            let (tx, ty) = (inner_x + inner_w - toggle_w, y + (rh - 36.0) / 2.0);
+            if players::builtin(&p.name).is_none() {
+                let bx = tx - 8.0 - 84.0;
+                controls.push(ControlBox {
+                    id: ControlId::RemovePlayer(idx),
+                    in_header: false,
+                    vis: RectL::new(bx, ty, 84.0, 36.0),
+                    hit: RectL::new(bx, ty - 4.0, 84.0, 44.0),
+                });
+            }
+            controls.push(ControlBox {
+                id: ControlId::TogglePlayer(idx),
+                in_header: false,
+                vis: RectL::new(tx, ty, toggle_w, 36.0),
+                hit: RectL::new(tx, ty - 4.0, toggle_w, 44.0),
+            });
+            player_rows.push((y, rh));
+            y += rh + 1.0;
+        }
+        let mut player_hint_rows = Vec::new();
+        for i in self.player_hints() {
+            let rh = 58.0;
+            push_row_button(&mut controls, ControlId::AddPlayerHint(i), inner_x, inner_w, y, rh);
+            player_hint_rows.push((i, y, rh));
+            y += rh + 1.0;
+        }
+        let players_form_y = y;
+        y += push_input_form(&mut controls, ControlId::PlayerInput, ControlId::AddPlayer, narrow, inner_x, inner_w, y);
+        let players_feedback_y = self.players_feedback.as_ref().map(|_| {
+            let fy = y;
+            y += if narrow { 38.0 } else { 28.0 };
+            fy
+        });
+        let players_card = RectL::new(pad_x, players_card_y, card_w, y - players_card_y);
+
+        // 4. Local Lyrics Folders (.lrc)
+        y += SECTION_GAP;
         let sec_lrc_y = y;
-        y += 26.0;
+        y += SECTION_HEAD_H;
 
         let lrc_card_y = y;
         let mut lrc_empty_rect = None;
         let mut lrc_dir_rows = Vec::with_capacity(self.cfg.lrc_dirs.len());
         if self.cfg.lrc_dirs.is_empty() {
             let eh = if narrow { 86.0 } else { 64.0 };
-            lrc_empty_rect = Some(RectL::new(inner_x, y + 10.0, inner_w, eh - 20.0));
+            lrc_empty_rect = Some(RectL::new(inner_x, y + 12.0, inner_w, eh - 24.0));
             y += eh + 1.0;
         } else {
             for idx in 0..self.cfg.lrc_dirs.len() {
-                let ry = y;
-                let rh = if narrow { 78.0 } else { 48.0 };
-                let (bx, by, bw) = if narrow {
-                    (inner_x, ry + 34.0, 96.0)
-                } else {
-                    (inner_x + inner_w - 84.0, ry + 6.0, 84.0)
-                };
-                controls.push(ControlBox {
-                    id: ControlId::RemoveLrcDir(idx),
-                    in_header: false,
-                    vis: RectL::new(bx, by, bw, 36.0),
-                    hit: RectL::new(bx, by - 4.0, bw, 44.0),
-                });
-                lrc_dir_rows.push((ry, rh));
+                let rh = 48.0;
+                push_row_button(&mut controls, ControlId::RemoveLrcDir(idx), inner_x, inner_w, y, rh);
+                lrc_dir_rows.push((y, rh));
                 y += rh + 1.0;
             }
         }
 
         let lrc_form_y = y;
-        if narrow {
-            let iy = lrc_form_y + 10.0;
-            controls.push(ControlBox {
-                id: ControlId::LrcInput,
-                in_header: false,
-                vis: RectL::new(inner_x, iy, inner_w, 38.0),
-                hit: RectL::new(inner_x, iy - 3.0, inner_w, 44.0),
-            });
-            let by = lrc_form_y + 56.0;
-            controls.push(ControlBox {
-                id: ControlId::AddLrcDir,
-                in_header: false,
-                vis: RectL::new(inner_x, by, inner_w, 38.0),
-                hit: RectL::new(inner_x, by - 3.0, inner_w, 44.0),
-            });
-            y += 104.0;
-        } else {
-            let add_w = 108.0;
-            let inp_w = (inner_w - add_w - 8.0).max(120.0);
-            let iy = lrc_form_y + 10.0;
-            controls.push(ControlBox {
-                id: ControlId::LrcInput,
-                in_header: false,
-                vis: RectL::new(inner_x, iy, inp_w, 38.0),
-                hit: RectL::new(inner_x, iy - 3.0, inp_w, 44.0),
-            });
-            controls.push(ControlBox {
-                id: ControlId::AddLrcDir,
-                in_header: false,
-                vis: RectL::new(inner_x + inp_w + 8.0, iy, add_w, 38.0),
-                hit: RectL::new(inner_x + inp_w + 8.0, iy - 3.0, add_w, 44.0),
-            });
-            y += 58.0;
-        }
+        y += push_input_form(&mut controls, ControlId::LrcInput, ControlId::AddLrcDir, narrow, inner_x, inner_w, y);
 
         let lrc_feedback_y = if self.lrc_feedback.is_some() {
             let fy = y;
@@ -1371,10 +1472,10 @@ impl Settings {
         };
         let lrc_card = RectL::new(pad_x, lrc_card_y, card_w, y - lrc_card_y);
 
-        // 4. Global Hotkeys
-        y += 20.0;
+        // 5. Global Hotkeys
+        y += SECTION_GAP;
         let sec_hotkeys_y = y;
-        y += 26.0;
+        y += SECTION_HEAD_H;
 
         let hotkeys_card_y = y;
         let mut hotkey_rows = [(0.0, 0.0); 7];
@@ -1431,7 +1532,7 @@ impl Settings {
             content_h,
             controls,
             sec_appearance_y,
-            theme_card,
+            theme_track,
             theme_label_y,
             app_card,
             row_island_y,
@@ -1456,6 +1557,13 @@ impl Settings {
             row_media_h,
             row_autostart_y,
             row_autostart_h,
+            sec_players_y,
+            players_card,
+            players_intro_y,
+            player_rows,
+            player_hint_rows,
+            players_form_y,
+            players_feedback_y,
             sec_lrc_y,
             lrc_card,
             lrc_empty_rect,
@@ -1497,7 +1605,7 @@ impl Settings {
         let max_text_w = ((text_right - layout.pad_x).max(80.0)) * scale;
         let hdr_clip: Clip = (0.0, 0.0, pw, header_h_px);
 
-        let title_lbl = self.labels.next("Lyrics Island Settings");
+        let title_lbl = self.labels.next("Lyrics Island settings");
         title_lbl.layout(t, HEADER_TITLE, scale, max_text_w, 1);
         t.draw(
             pm,
@@ -1523,13 +1631,13 @@ impl Settings {
         if let Some(cb) = close_box {
             let vr = cb.vis.scaled(scale, 0.0);
             let hovered = self.hover == Some(ControlId::Close);
-            let focused = self.focus == Some(ControlId::Close);
-            let bg = if hovered { pal.hover_rgba } else { pal.elevated_rgba };
-            fill_rrect(pm, vr, 8.0 * scale, bg, None);
-            stroke_rrect(pm, vr, 8.0 * scale, 1.0 * scale, pal.ctrl_border, None);
-            draw_close_icon(pm, vr.x + vr.w / 2.0, vr.y + vr.h / 2.0, scale, pal.text_primary);
-            if focused {
-                draw_focus_ring(pm, cb.vis, scale, 0.0, 8.0, pal.accent, None);
+            if hovered {
+                fill_rrect(pm, vr, R_CTRL * scale, pal.hover_rgba, None);
+            }
+            let ink = if hovered { pal.text_primary } else { pal.text_secondary };
+            draw_close_icon(pm, vr.x + vr.w / 2.0, vr.y + vr.h / 2.0, scale, ink);
+            if self.focus == Some(ControlId::Close) {
+                draw_focus_ring(pm, cb.vis, scale, 0.0, R_CTRL, pal.accent, None);
             }
         }
     }
@@ -1548,8 +1656,8 @@ impl Settings {
     ) {
         self.draw_section_heading(pm, t, pal, "Appearance", layout.pad_x, layout.sec_appearance_y, layout.card_w, scale, dy, clip);
 
-        // Theme card
-        draw_card(pm, layout.theme_card.scaled(scale, dy), scale, pal, mask);
+        // One card: theme row on top, then the toggles and steppers.
+        draw_card(pm, layout.app_card.scaled(scale, dy), scale, pal, mask);
         self.draw_body_label(
             pm,
             t,
@@ -1558,12 +1666,13 @@ impl Settings {
             pal.text_primary,
             layout.inner_x,
             layout.theme_label_y,
-            if layout.narrow { layout.inner_w } else { layout.inner_w - 250.0 },
+            if layout.narrow { layout.inner_w } else { layout.inner_w - 260.0 },
             1,
             scale,
             dy,
             clip,
         );
+        fill_rrect(pm, layout.theme_track.scaled(scale, dy), (R_CTRL + 1.0) * scale, pal.ctrl_rgba, mask);
         for (id, name, theme) in [
             (ControlId::ThemeSystem, "System", Theme::System),
             (ControlId::ThemeDark, "Dark", Theme::Dark),
@@ -1574,9 +1683,7 @@ impl Settings {
                 self.draw_segment_btn(pm, t, pal, cb, name, active, scale, dy, clip, mask);
             }
         }
-
-        // Grouped Appearance controls card
-        draw_card(pm, layout.app_card.scaled(scale, dy), scale, pal, mask);
+        draw_divider(pm, layout, layout.row_island_y - 1.0, scale, dy, pal, mask);
 
         self.draw_toggle_row(
             pm,
@@ -1628,7 +1735,7 @@ impl Settings {
 
         // Click-through row with live hotkey subtitle
         let click_sub = self.click_through_subtitle();
-        let text_max_w = if layout.narrow { layout.inner_w } else { (layout.inner_w - 98.0).max(100.0) };
+        let text_max_w = (layout.inner_w - 98.0).max(100.0);
         self.draw_body_label(
             pm,
             t,
@@ -1781,7 +1888,7 @@ impl Settings {
             pm,
             t,
             pal,
-            "Timing & Playback",
+            "Timing and playback",
             layout.pad_x,
             layout.sec_timing_y,
             layout.card_w,
@@ -1954,6 +2061,71 @@ impl Settings {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn render_players(
+        &mut self,
+        pm: &mut Pixmap,
+        t: &mut Text,
+        pal: &Palette,
+        layout: &Layout,
+        scale: f32,
+        dy: f32,
+        clip: Clip,
+        mask: Option<&Mask>,
+    ) {
+        self.draw_section_heading(pm, t, pal, "Players", layout.pad_x, layout.sec_players_y, layout.card_w, scale, dy, clip);
+        draw_card(pm, layout.players_card.scaled(scale, dy), scale, pal, mask);
+        let (x, w) = (layout.inner_x, layout.inner_w);
+        self.draw_body_label(pm, t, PLAYERS_INTRO, ROW_SUB, pal.text_secondary, x, layout.players_intro_y, w, 3, scale, dy, clip);
+        let first_row = layout.player_rows.first().map(|r| r.0);
+        draw_divider(pm, layout, first_row.unwrap_or(layout.players_form_y) - 1.0, scale, dy, pal, mask);
+
+        let title_w = (w - 96.0).max(80.0);
+        for idx in 0..layout.player_rows.len() {
+            let (ry, rh) = layout.player_rows[idx];
+            let Some(entry) = self.cfg.players.get(idx).cloned() else { continue };
+            let (sub, custom) = match players::builtin(&entry.name) {
+                Some(b) if b.has_site() => ("App and website", false),
+                Some(_) => ("App", false),
+                None => ("Custom app", true),
+            };
+            let tw = if custom { title_w - 92.0 } else { title_w };
+            self.draw_body_label(pm, t, &entry.name, ROW_TITLE, pal.text_primary, x, ry + 10.0, tw, 1, scale, dy, clip);
+            self.draw_body_label(pm, t, sub, ROW_SUB, pal.text_secondary, x, ry + 30.0, tw, 1, scale, dy, clip);
+            if let Some(cb) = layout.find(ControlId::RemovePlayer(idx)) {
+                self.draw_button(pm, t, pal, cb, "Remove", false, scale, dy, clip, mask);
+            }
+            if let Some(cb) = layout.find(ControlId::TogglePlayer(idx)) {
+                self.draw_switch(pm, t, pal, cb, entry.enabled, scale, dy, clip, mask);
+            }
+            draw_divider(pm, layout, ry + rh, scale, dy, pal, mask);
+        }
+        for &(i, ry, rh) in &layout.player_hint_rows {
+            let name = self.players.get(i).map(|p| p.name.clone()).unwrap_or_default();
+            self.draw_body_label(pm, t, &name, ROW_TITLE, pal.text_primary, x, ry + 10.0, title_w, 1, scale, dy, clip);
+            self.draw_body_label(pm, t, PLAYER_HINT_SUB, ROW_SUB, pal.text_secondary, x, ry + 30.0, title_w, 1, scale, dy, clip);
+            if let Some(cb) = layout.find(ControlId::AddPlayerHint(i)) {
+                self.draw_button(pm, t, pal, cb, "Follow", false, scale, dy, clip, mask);
+            }
+            draw_divider(pm, layout, ry + rh, scale, dy, pal, mask);
+        }
+
+        let has_err = matches!(self.players_feedback, Some(Feedback::Error(_)));
+        if let Some(cb) = layout.find(ControlId::PlayerInput) {
+            self.draw_text_input(pm, t, pal, cb, self.player_input.clone(), PLAYER_PLACEHOLDER, has_err, scale, dy, clip, mask);
+        }
+        if let Some(cb) = layout.find(ControlId::AddPlayer) {
+            self.draw_button(pm, t, pal, cb, "Add app", false, scale, dy, clip, mask);
+        }
+        if let (Some(fy), Some(fb)) = (layout.players_feedback_y, self.players_feedback.clone()) {
+            let (msg, col) = match fb {
+                Feedback::Status(s) => (s, pal.success),
+                Feedback::Error(s) => (s, pal.error),
+            };
+            self.draw_body_label(pm, t, &msg, ROW_SUB, col, x, fy, w, 2, scale, dy, clip);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_lrc_dirs(
         &mut self,
         pm: &mut Pixmap,
@@ -1969,7 +2141,7 @@ impl Settings {
             pm,
             t,
             pal,
-            "Local Lyrics Folders (.lrc)",
+            "Lyrics folders (.lrc)",
             layout.pad_x,
             layout.sec_lrc_y,
             layout.card_w,
@@ -2000,13 +2172,13 @@ impl Settings {
                 self.cfg.lrc_dirs.iter().map(|p| p.display().to_string()).collect();
             for (idx, path_str) in dirs.iter().enumerate() {
                 let Some(&(ry, rh)) = layout.lrc_dir_rows.get(idx) else { continue };
-                let path_y = if layout.narrow { ry + 10.0 } else { ry + 15.0 };
-                let path_w = if layout.narrow { layout.inner_w } else { (layout.inner_w - 96.0).max(80.0) };
+                let path_y = ry + 15.0;
+                let path_w = (layout.inner_w - 96.0).max(80.0);
                 self.draw_body_label(
                     pm,
                     t,
                     path_str,
-                    INPUT_TEXT,
+                    ROW_TITLE,
                     pal.text_primary,
                     layout.inner_x,
                     path_y,
@@ -2024,7 +2196,9 @@ impl Settings {
         }
 
         if let Some(inp_cb) = layout.find(ControlId::LrcInput) {
-            self.draw_text_input(pm, t, pal, inp_cb, scale, dy, clip, mask);
+            let has_err = matches!(self.lrc_feedback, Some(Feedback::Error(_)));
+            let value = self.folder_input.clone();
+            self.draw_text_input(pm, t, pal, inp_cb, value, lrc_placeholder(), has_err, scale, dy, clip, mask);
         }
         if let Some(add_cb) = layout.find(ControlId::AddLrcDir) {
             self.draw_button(pm, t, pal, add_cb, "Add folder", false, scale, dy, clip, mask);
@@ -2068,7 +2242,7 @@ impl Settings {
             pm,
             t,
             pal,
-            "Global Hotkeys",
+            "Keyboard shortcuts",
             layout.pad_x,
             layout.sec_hotkeys_y,
             layout.card_w,
@@ -2228,8 +2402,8 @@ impl Settings {
         clip: Clip,
         mask: Option<&Mask>,
     ) {
-        let title_y = if layout.narrow { row_y + 10.0 } else { row_y + 15.0 };
-        let title_w = if layout.narrow { layout.inner_w } else { (layout.inner_w - 94.0).max(80.0) };
+        let title_y = row_y + 15.0;
+        let title_w = (layout.inner_w - 94.0).max(80.0);
         self.draw_body_label(
             pm,
             t,
@@ -2267,44 +2441,28 @@ impl Settings {
             return;
         }
         let hovered = self.hover == Some(cb.id);
-        let focused = self.focus == Some(cb.id);
-
+        let (tw, th) = (40.0, 24.0);
+        let track_l = RectL::new(cb.vis.x + cb.vis.w - tw, cb.vis.y + (cb.vis.h - th) / 2.0, tw, th);
+        let track = track_l.scaled(scale, dy);
+        fill_rrect(pm, track, track.h / 2.0, if on { pal.accent } else { pal.switch_off_bg }, mask);
         if hovered {
-            fill_rrect(pm, vr, 8.0 * scale, pal.hover_rgba, mask);
+            fill_rrect(pm, track, track.h / 2.0, pal.text_primary.alpha(0.1), mask);
+        }
+        let knob_r = 9.0 * scale;
+        let knob_cx = if on { track.x + track.w - 12.0 * scale } else { track.x + 12.0 * scale };
+        if let Some(circle) = PathBuilder::from_circle(knob_cx, track.y + track.h / 2.0, knob_r) {
+            fill_path(pm, &circle, if on { pal.on_accent } else { pal.switch_off_knob }, mask);
         }
 
         // Pair color with an explicit On/Off text state so status is never color-only.
-        let state_str = if on { "On" } else { "Off" };
-        let state_col = if on { pal.text_primary } else { pal.text_secondary };
-        let lbl = self.labels.next(state_str);
+        let lbl = self.labels.next(if on { "On" } else { "Off" });
         lbl.layout(t, CTRL_TEXT, scale, 32.0 * scale, 1);
-        let lx = vr.x + 6.0 * scale;
+        let lx = track.x - 10.0 * scale - lbl.width();
         let ly = vr.y + (vr.h - CTRL_TEXT.line * scale) / 2.0;
-        t.draw(pm, lbl, (lx.round(), ly.round()), state_col, clip, None);
+        t.draw(pm, lbl, (lx.round(), ly.round()), pal.text_secondary, clip, None);
 
-        let track_w = 44.0 * scale;
-        let track_h = 24.0 * scale;
-        let track_x = vr.x + vr.w - track_w - 2.0 * scale;
-        let track_y = vr.y + (vr.h - track_h) / 2.0;
-        let track = RectL::new(track_x, track_y, track_w, track_h);
-
-        if on {
-            fill_rrect(pm, track, track_h / 2.0, pal.accent, mask);
-        } else {
-            fill_rrect(pm, track, track_h / 2.0, pal.switch_off_bg, mask);
-            stroke_rrect(pm, track, track_h / 2.0, 1.2 * scale, pal.ctrl_border, mask);
-        }
-
-        let knob_r = 9.0 * scale;
-        let knob_cx = if on { track_x + track_w - 12.0 * scale } else { track_x + 12.0 * scale };
-        let knob_cy = track_y + track_h / 2.0;
-        let knob_col = if on { pal.on_accent } else { pal.switch_off_knob };
-        if let Some(circle) = PathBuilder::from_circle(knob_cx, knob_cy, knob_r) {
-            fill_path(pm, &circle, knob_col, mask);
-        }
-
-        if focused {
-            draw_focus_ring(pm, cb.vis, scale, dy, 8.0, pal.accent, mask);
+        if self.focus == Some(cb.id) {
+            draw_focus_ring(pm, track_l, scale, dy, th / 2.0, pal.accent, mask);
         }
     }
 
@@ -2344,20 +2502,32 @@ impl Settings {
             dy,
             clip,
         );
-        if let Some(cb) = layout.find(dec_id) {
-            self.draw_button(pm, t, pal, cb, "\u{2212}", at_min, scale, dy, clip, mask);
+        let (Some(dec), Some(inc)) = (layout.find(dec_id).copied(), layout.find(inc_id).copied()) else {
+            return;
+        };
+        let outer = RectL::new(dec.vis.x, dec.vis.y, inc.vis.x + inc.vis.w - dec.vis.x, dec.vis.h);
+        let vr = outer.scaled(scale, dy);
+        if vr.y + vr.h < clip.1 || vr.y > clip.3 {
+            return;
         }
-        let vr = val_rect.scaled(scale, dy);
-        if vr.y + vr.h >= clip.1 && vr.y <= clip.3 {
-            let lbl = self.labels.next(val_text);
-            lbl.layout(t, VALUE_TEXT, scale, vr.w.max(1.0), 1);
-            let tx = vr.x + ((vr.w - lbl.width()) / 2.0).max(0.0);
-            let ty = vr.y + (vr.h - VALUE_TEXT.line * scale) / 2.0;
-            t.draw(pm, lbl, (tx.round(), ty.round()), pal.text_primary, clip, None);
+        ctrl_surface(pm, vr, R_CTRL * scale, scale, pal.ctrl_rgba, pal.ctrl_border, mask);
+        for (cb, plus, muted) in [(dec, false, at_min), (inc, true, at_max)] {
+            let br = cb.vis.scaled(scale, dy);
+            if self.hover == Some(cb.id) && !muted {
+                fill_rrect(pm, br.inflate(-4.0 * scale), (R_CTRL - 2.0) * scale, pal.hover_rgba, mask);
+            }
+            let ink = if muted { pal.text_secondary.alpha(0.5) } else { pal.text_primary };
+            draw_sign(pm, br.x + br.w / 2.0, br.y + br.h / 2.0, plus, scale, ink, mask);
+            if self.focus == Some(cb.id) {
+                draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
+            }
         }
-        if let Some(cb) = layout.find(inc_id) {
-            self.draw_button(pm, t, pal, cb, "+", at_max, scale, dy, clip, mask);
-        }
+        let val = val_rect.scaled(scale, dy);
+        let lbl = self.labels.next(val_text);
+        lbl.layout(t, VALUE_TEXT, scale, val.w.max(1.0), 1);
+        let tx = val.x + ((val.w - lbl.width()) / 2.0).max(0.0);
+        let ty = val.y + (val.h - VALUE_TEXT.line * scale) / 2.0;
+        t.draw(pm, lbl, (tx.round(), ty.round()), pal.text_primary, clip, None);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2378,26 +2548,21 @@ impl Settings {
         if vr.y + vr.h < clip.1 || vr.y > clip.3 {
             return;
         }
-        let hovered = self.hover == Some(cb.id);
-        let focused = self.focus == Some(cb.id);
-
+        let r = (R_CTRL - 2.0) * scale;
         if active {
-            fill_rrect(pm, vr, 6.0 * scale, pal.accent, mask);
-        } else {
-            let bg = if hovered { pal.hover_rgba } else { pal.bg_rgba };
-            fill_rrect(pm, vr, 6.0 * scale, bg, mask);
-            stroke_rrect(pm, vr, 6.0 * scale, 1.1 * scale, pal.ctrl_border, mask);
+            ctrl_surface(pm, vr, r, scale, pal.seg_active, pal.ctrl_border, mask);
+        } else if self.hover == Some(cb.id) {
+            fill_rrect(pm, vr, r, pal.hover_rgba, mask);
         }
-
-        let ink = if active { pal.on_accent } else { pal.text_primary };
+        let ink = if active { pal.text_primary } else { pal.text_secondary };
         let lbl = self.labels.next(label);
         lbl.layout(t, CTRL_TEXT, scale, (vr.w - 10.0 * scale).max(1.0), 1);
         let tx = vr.x + ((vr.w - lbl.width()) / 2.0).max(4.0 * scale);
         let ty = vr.y + (vr.h - CTRL_TEXT.line * scale) / 2.0;
         t.draw(pm, lbl, (tx.round(), ty.round()), ink, clip, None);
 
-        if focused {
-            draw_focus_ring(pm, cb.vis, scale, dy, 6.0, pal.accent, mask);
+        if self.focus == Some(cb.id) {
+            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL - 2.0, pal.accent, mask);
         }
     }
 
@@ -2415,21 +2580,36 @@ impl Settings {
         clip: Clip,
         mask: Option<&Mask>,
     ) {
+        let ink = if muted { pal.text_secondary.alpha(0.5) } else { pal.text_primary };
+        let hovered = self.hover == Some(cb.id) && !muted;
+        self.draw_labeled_ctrl(pm, t, pal, cb, label, ink, hovered, pal.ctrl_border, scale, dy, clip, mask);
+    }
+
+    /// Shared look of buttons and shortcut fields: filled surface, hairline, centered label.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_labeled_ctrl(
+        &mut self,
+        pm: &mut Pixmap,
+        t: &mut Text,
+        pal: &Palette,
+        cb: &ControlBox,
+        label: &str,
+        ink: Rgba,
+        hovered: bool,
+        border: Rgba,
+        scale: f32,
+        dy: f32,
+        clip: Clip,
+        mask: Option<&Mask>,
+    ) {
         let vr = cb.vis.scaled(scale, dy);
         if vr.y + vr.h < clip.1 || vr.y > clip.3 {
             return;
         }
-        let hovered = self.hover == Some(cb.id) && !muted;
-        let focused = self.focus == Some(cb.id);
+        let fill = if hovered { pal.hover_rgba } else { pal.ctrl_rgba };
+        ctrl_surface(pm, vr, R_CTRL * scale, scale, fill, border, mask);
 
-        let bg = if hovered { pal.hover_rgba } else { pal.bg_rgba };
-        let border = if muted { pal.divider } else { pal.ctrl_border };
-        let ink = if muted { pal.text_secondary } else { pal.text_primary };
-
-        fill_rrect(pm, vr, 6.0 * scale, bg, mask);
-        stroke_rrect(pm, vr, 6.0 * scale, 1.1 * scale, border, mask);
-
-        let pad = 8.0 * scale;
+        let pad = 10.0 * scale;
         let lbl = self.labels.next(label);
         lbl.layout(t, CTRL_TEXT, scale, (vr.w - 2.0 * pad).max(1.0), 1);
         let tx = vr.x + ((vr.w - lbl.width()) / 2.0).max(pad);
@@ -2437,8 +2617,8 @@ impl Settings {
         let btn_clip = (clip.0.max(vr.x + 4.0 * scale), clip.1, clip.2.min(vr.x + vr.w - 4.0 * scale), clip.3);
         t.draw(pm, lbl, (tx.round(), ty.round()), ink, btn_clip, None);
 
-        if focused {
-            draw_focus_ring(pm, cb.vis, scale, dy, 6.0, pal.accent, mask);
+        if self.focus == Some(cb.id) && self.recording_hotkey.is_none_or(|i| cb.id != ControlId::Hotkey(i)) {
+            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
         }
     }
 
@@ -2459,15 +2639,11 @@ impl Settings {
         if vr.y + vr.h < clip.1 || vr.y > clip.3 {
             return;
         }
-        let hovered = self.hover == Some(cb.id);
-        let focused = self.focus == Some(cb.id);
-        let bg = if hovered { pal.hover_rgba } else { pal.bg_rgba };
+        let fill = if self.hover == Some(cb.id) { pal.hover_rgba } else { pal.ctrl_rgba };
+        ctrl_surface(pm, vr, R_CTRL * scale, scale, fill, pal.ctrl_border, mask);
 
-        fill_rrect(pm, vr, 6.0 * scale, bg, mask);
-        stroke_rrect(pm, vr, 6.0 * scale, 1.1 * scale, pal.ctrl_border, mask);
-
-        let pad_l = 10.0 * scale;
-        let chevron_space = 22.0 * scale;
+        let pad_l = 12.0 * scale;
+        let chevron_space = 26.0 * scale;
         let avail_w = (vr.w - pad_l - chevron_space).max(1.0);
         let lbl = self.labels.next(value);
         lbl.layout(t, CTRL_TEXT, scale, avail_w, 1);
@@ -2475,11 +2651,10 @@ impl Settings {
         let btn_clip = (clip.0.max(vr.x + pad_l), clip.1, clip.2.min(vr.x + vr.w - chevron_space), clip.3);
         t.draw(pm, lbl, ((vr.x + pad_l).round(), ty.round()), pal.text_primary, btn_clip, None);
 
-        // Crisp opposing cycle chevrons on the right edge of the selector.
-        draw_selector_arrows(pm, vr.x + vr.w - 12.0 * scale, vr.y + vr.h / 2.0, scale, pal.text_secondary, mask);
+        draw_selector_arrows(pm, vr.x + vr.w - 14.0 * scale, vr.y + vr.h / 2.0, scale, pal.text_secondary, mask);
 
-        if focused {
-            draw_focus_ring(pm, cb.vis, scale, dy, 6.0, pal.accent, mask);
+        if self.focus == Some(cb.id) {
+            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
         }
     }
 
@@ -2497,22 +2672,6 @@ impl Settings {
         clip: Clip,
         mask: Option<&Mask>,
     ) {
-        let vr = cb.vis.scaled(scale, dy);
-        if vr.y + vr.h < clip.1 || vr.y > clip.3 {
-            return;
-        }
-        let hovered = self.hover == Some(cb.id);
-        let focused = self.focus == Some(cb.id);
-
-        let bg = if recording || hovered { pal.hover_rgba } else { pal.bg_rgba };
-        let (border_col, border_w) = if recording {
-            (pal.accent, 1.8 * scale)
-        } else {
-            (pal.ctrl_border, 1.1 * scale)
-        };
-        fill_rrect(pm, vr, 6.0 * scale, bg, mask);
-        stroke_rrect(pm, vr, 6.0 * scale, border_w, border_col, mask);
-
         let trimmed = accel.trim();
         let (text, ink) = if recording {
             (CAPTURE_PROMPT, pal.accent)
@@ -2521,18 +2680,9 @@ impl Settings {
         } else {
             (trimmed, pal.text_primary)
         };
-
-        let pad = 8.0 * scale;
-        let lbl = self.labels.next(text);
-        lbl.layout(t, CTRL_TEXT, scale, (vr.w - 2.0 * pad).max(1.0), 1);
-        let tx = vr.x + ((vr.w - lbl.width()) / 2.0).max(pad);
-        let ty = vr.y + (vr.h - CTRL_TEXT.line * scale) / 2.0;
-        let btn_clip = (clip.0.max(vr.x + 4.0 * scale), clip.1, clip.2.min(vr.x + vr.w - 4.0 * scale), clip.3);
-        t.draw(pm, lbl, (tx.round(), ty.round()), ink, btn_clip, None);
-
-        if focused && !recording {
-            draw_focus_ring(pm, cb.vis, scale, dy, 6.0, pal.accent, mask);
-        }
+        let hovered = recording || self.hover == Some(cb.id);
+        let border = if recording { pal.accent } else { pal.ctrl_border };
+        self.draw_labeled_ctrl(pm, t, pal, cb, text, ink, hovered, border, scale, dy, clip, mask);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2542,6 +2692,9 @@ impl Settings {
         t: &mut Text,
         pal: &Palette,
         cb: &ControlBox,
+        value: String,
+        placeholder: &str,
+        has_err: bool,
         scale: f32,
         dy: f32,
         clip: Clip,
@@ -2553,72 +2706,46 @@ impl Settings {
         }
         let focused = self.focus == Some(cb.id);
         let hovered = self.hover == Some(cb.id);
-        let has_err = matches!(self.lrc_feedback, Some(Feedback::Error(_)));
 
-        fill_rrect(pm, vr, 6.0 * scale, pal.bg_rgba, mask);
-        let (border_col, border_w) = if focused {
-            (pal.accent, 2.0 * scale)
-        } else if has_err {
-            (pal.error, 1.5 * scale)
-        } else if hovered {
-            (pal.text_secondary, 1.2 * scale)
+        let border = if has_err {
+            pal.error
+        } else if hovered && !focused {
+            pal.text_secondary
         } else {
-            (pal.ctrl_border, 1.1 * scale)
+            pal.ctrl_border
         };
-        stroke_rrect(pm, vr, 6.0 * scale, border_w, border_col, mask);
+        ctrl_surface(pm, vr, R_CTRL * scale, scale, pal.input_rgba, border, mask);
+        if focused {
+            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
+        }
 
-        let inner_x0 = vr.x + 10.0 * scale;
-        let inner_x1 = (vr.x + vr.w - 10.0 * scale).max(inner_x0 + 1.0);
+        let inner_x0 = vr.x + 12.0 * scale;
+        let inner_x1 = (vr.x + vr.w - 12.0 * scale).max(inner_x0 + 1.0);
         let avail = inner_x1 - inner_x0;
         let inp_clip: Clip = (clip.0.max(inner_x0), clip.1, clip.2.min(inner_x1), clip.3);
         let ty = vr.y + (vr.h - INPUT_TEXT.line * scale) / 2.0;
+        let caret = |pm: &mut Pixmap, x: f32| {
+            let h = INPUT_TEXT.line * scale;
+            fill_rect_px(pm, x.round(), ty.round(), (1.5 * scale).max(1.0), h, pal.accent, mask);
+        };
 
-        if self.folder_input.is_empty() {
+        if value.is_empty() {
             let caret_offset = if focused { 4.0 * scale } else { 0.0 };
-            let lbl = self.labels.next(lrc_placeholder());
+            let lbl = self.labels.next(placeholder);
             lbl.layout(t, INPUT_TEXT, scale, (avail - caret_offset).max(1.0), 1);
-            t.draw(
-                pm,
-                lbl,
-                ((inner_x0 + caret_offset).round(), ty.round()),
-                pal.text_secondary,
-                inp_clip,
-                None,
-            );
+            t.draw(pm, lbl, ((inner_x0 + caret_offset).round(), ty.round()), pal.text_secondary, inp_clip, None);
             if focused {
-                fill_rect_px(
-                    pm,
-                    inner_x0.round(),
-                    (vr.y + 9.0 * scale).round(),
-                    (1.8 * scale).max(1.0),
-                    (vr.h - 18.0 * scale).max(10.0),
-                    pal.accent,
-                    mask,
-                );
+                caret(pm, inner_x0);
             }
         } else {
-            let typed = self.folder_input.clone();
-            let lbl = self.labels.next(&typed);
+            let lbl = self.labels.next(&value);
             if focused {
                 // Keep the end of long paths and the caret visible while typing.
                 lbl.layout(t, INPUT_TEXT, scale, 4096.0 * scale, 1);
                 let w = lbl.width();
-                let tx = if w + 4.0 * scale <= avail {
-                    inner_x0
-                } else {
-                    inner_x1 - w - 4.0 * scale
-                };
+                let tx = if w + 4.0 * scale <= avail { inner_x0 } else { inner_x1 - w - 4.0 * scale };
                 t.draw(pm, lbl, (tx.round(), ty.round()), pal.text_primary, inp_clip, None);
-                let caret_x = (tx + w + 1.5 * scale).min(inner_x1 - 2.0 * scale);
-                fill_rect_px(
-                    pm,
-                    caret_x.round(),
-                    (vr.y + 9.0 * scale).round(),
-                    (1.8 * scale).max(1.0),
-                    (vr.h - 18.0 * scale).max(10.0),
-                    pal.accent,
-                    mask,
-                );
+                caret(pm, (tx + w + 1.5 * scale).min(inner_x1 - 2.0 * scale));
             } else {
                 lbl.layout(t, INPUT_TEXT, scale, avail, 1);
                 t.draw(pm, lbl, (inner_x0.round(), ty.round()), pal.text_primary, inp_clip, None);
@@ -2642,17 +2769,12 @@ fn close_hit_rect(win_w: f32) -> RectL {
 fn push_toggle_control(
     controls: &mut Vec<ControlBox>,
     id: ControlId,
-    narrow: bool,
     inner_x: f32,
     inner_w: f32,
     toggle_w: f32,
     row_y: f32,
 ) {
-    let (vx, vy) = if narrow {
-        (inner_x, row_y + 34.0)
-    } else {
-        (inner_x + inner_w - toggle_w, row_y + 6.0)
-    };
+    let (vx, vy) = (inner_x + inner_w - toggle_w, row_y + 6.0);
     controls.push(ControlBox {
         id,
         in_header: false,
@@ -2670,9 +2792,10 @@ fn push_stepper_controls(
     inner_w: f32,
     row_y: f32,
 ) -> RectL {
+    // Joined control: [− value +] share one outline, so no gaps between the parts.
     let btn_w = 44.0;
-    let val_w = 68.0;
-    let gap = 6.0;
+    let val_w = 72.0;
+    let gap = 0.0;
     let total_w = 2.0 * btn_w + val_w + 2.0 * gap;
     let (sx, sy) = if narrow {
         (inner_x, row_y + 34.0)
@@ -2694,6 +2817,50 @@ fn push_stepper_controls(
         hit: RectL::new(ix, sy - 4.0, btn_w, 44.0),
     });
     val_rect
+}
+
+/// Right-aligned button of a list row of height `rh`.
+fn push_row_button(controls: &mut Vec<ControlBox>, id: ControlId, inner_x: f32, inner_w: f32, ry: f32, rh: f32) {
+    let (bx, by, bw) = (inner_x + inner_w - 84.0, ry + (rh - 36.0) / 2.0, 84.0);
+    controls.push(ControlBox {
+        id,
+        in_header: false,
+        vis: RectL::new(bx, by, bw, 36.0),
+        hit: RectL::new(bx, by - 4.0, bw, 44.0),
+    });
+}
+
+/// Text input with its Add button; returns the form's height.
+fn push_input_form(
+    controls: &mut Vec<ControlBox>,
+    input_id: ControlId,
+    add_id: ControlId,
+    narrow: bool,
+    inner_x: f32,
+    inner_w: f32,
+    y: f32,
+) -> f32 {
+    let iy = y + 12.0;
+    let (inp_w, add, h) = if narrow {
+        (inner_w, RectL::new(inner_x, iy + 44.0, inner_w, 36.0), 104.0)
+    } else {
+        let add_w = 108.0;
+        let inp_w = (inner_w - add_w - 8.0).max(120.0);
+        (inp_w, RectL::new(inner_x + inp_w + 8.0, iy, add_w, 36.0), 60.0)
+    };
+    controls.push(ControlBox {
+        id: input_id,
+        in_header: false,
+        vis: RectL::new(inner_x, iy, inp_w, 36.0),
+        hit: RectL::new(inner_x, iy - 4.0, inp_w, 44.0),
+    });
+    controls.push(ControlBox {
+        id: add_id,
+        in_header: false,
+        vis: add,
+        hit: RectL::new(add.x, add.y - 4.0, add.w, 44.0),
+    });
+    h
 }
 
 fn fmt_offset_ms(ms: i64) -> String {
@@ -2744,8 +2911,29 @@ fn fill_rect_px(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba, mask: 
 }
 
 fn draw_card(pm: &mut Pixmap, r: RectL, scale: f32, pal: &Palette, mask: Option<&Mask>) {
-    fill_rrect(pm, r, 10.0 * scale, pal.elevated_rgba, mask);
-    stroke_rrect(pm, r, 10.0 * scale, 1.0 * scale, pal.divider, mask);
+    ctrl_surface(pm, r, R_CARD * scale, scale, pal.elevated_rgba, pal.divider, mask);
+}
+
+/// Filled rounded rect with a crisp 1px hairline inside its edge (`r` and `radius` in physical px).
+fn ctrl_surface(pm: &mut Pixmap, r: RectL, radius: f32, scale: f32, fill: Rgba, border: Rgba, mask: Option<&Mask>) {
+    fill_rrect(pm, r, radius, fill, mask);
+    let w = scale.max(1.0);
+    stroke_rrect(pm, r.inflate(-w / 2.0), (radius - w / 2.0).max(0.0), w, border, mask);
+}
+
+/// Vector minus / plus for steppers, so the glyphs don't depend on the font's math signs.
+fn draw_sign(pm: &mut Pixmap, cx: f32, cy: f32, plus: bool, scale: f32, c: Rgba, mask: Option<&Mask>) {
+    let d = 5.5 * scale;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx - d, cy);
+    pb.line_to(cx + d, cy);
+    if plus {
+        pb.move_to(cx, cy - d);
+        pb.line_to(cx, cy + d);
+    }
+    let Some(path) = pb.finish() else { return };
+    let stroke = Stroke { width: (1.6 * scale).max(1.0), line_cap: LineCap::Round, ..Stroke::default() };
+    pm.stroke_path(&path, &paint_of(c), &stroke, Transform::identity(), mask);
 }
 
 fn draw_divider(
@@ -2783,7 +2971,7 @@ fn draw_focus_ring(
 }
 
 fn draw_close_icon(pm: &mut Pixmap, cx: f32, cy: f32, scale: f32, c: Rgba) {
-    let d = 5.5 * scale;
+    let d = 5.0 * scale;
     let mut pb = PathBuilder::new();
     pb.move_to(cx - d, cy - d);
     pb.line_to(cx + d, cy + d);
@@ -2791,7 +2979,7 @@ fn draw_close_icon(pm: &mut Pixmap, cx: f32, cy: f32, scale: f32, c: Rgba) {
     pb.line_to(cx - d, cy + d);
     let Some(path) = pb.finish() else { return };
     let paint = paint_of(c);
-    let stroke = Stroke { width: (1.8 * scale).max(1.2), line_cap: LineCap::Round, ..Stroke::default() };
+    let stroke = Stroke { width: (1.6 * scale).max(1.2), line_cap: LineCap::Round, ..Stroke::default() };
     pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
@@ -2925,6 +3113,35 @@ mod tests {
         s.on_mouse_down(cx, cy, win_w, win_h)
     }
 
+    /// Review aid: `cargo test render_settings_png -- --ignored` writes /tmp/lyrics-settings-{dark,light}.png
+    /// (full content height) and /tmp/lyrics-settings-states.png (narrow, hover/focus/error states).
+    #[test]
+    #[ignore]
+    fn render_settings_png() {
+        let mut cfg = Config::default();
+        cfg.lrc_dirs.push(PathBuf::from("/music/lyrics"));
+        cfg.players[1].enabled = false;
+        cfg.players.push(PlayerEntry { name: "Deezer".into(), enabled: true });
+        let mut s = Settings::new(&cfg, true);
+        let vlc = PlayerChoice { id: "org.mpris.MediaPlayer2.vlc".into(), name: "VLC media player".into(), followed: false };
+        s.set_players(vec![vlc]);
+        s.set_status_line("Spotify · Daft Punk - Digital Love");
+        let mut t = Text::new();
+        for (name, light) in [("dark", false), ("light", true)] {
+            let h = HEADER_H + s.compute_layout(DEFAULT_W).content_h;
+            let mut pm = Pixmap::new(DEFAULT_W as u32, h as u32).unwrap();
+            s.render(&mut pm, &mut t, 1.0, light);
+            pm.save_png(format!("/tmp/lyrics-settings-{name}.png")).unwrap();
+        }
+        s.hover = Some(ControlId::ToggleKaraoke);
+        s.focus = Some(ControlId::MaxWidthInc);
+        s.players_feedback = Some(Feedback::Error("Error: Spotify is already in the list".into()));
+        let h = HEADER_H + s.compute_layout(380.0).content_h;
+        let mut pm = Pixmap::new(760, (h * 2.0) as u32).unwrap();
+        s.render(&mut pm, &mut t, 2.0, false);
+        pm.save_png("/tmp/lyrics-settings-states.png").unwrap();
+    }
+
     #[test]
     fn responsive_narrow_and_wide_layouts_have_no_overflow_or_overlap() {
         let mut cfg = Config::default();
@@ -2941,9 +3158,11 @@ mod tests {
         assert!(narrow.content_h > wide.content_h, "stacked narrow layout grows vertically");
 
         let narrow_island = narrow.find(ControlId::ToggleIsland).unwrap();
-        let wide_island = wide.find(ControlId::ToggleIsland).unwrap();
-        assert_eq!(narrow_island.vis.x, narrow.inner_x, "narrow toggle stacks beneath label");
-        assert!(wide_island.vis.x > wide.inner_x + 200.0, "wide toggle aligns to right column");
+        assert!(narrow_island.vis.x > narrow.inner_x + 150.0, "switches stay inline even when narrow");
+        let narrow_step = narrow.find(ControlId::MaxWidthDec).unwrap();
+        let wide_step = wide.find(ControlId::MaxWidthDec).unwrap();
+        assert_eq!(narrow_step.vis.x, narrow.inner_x, "narrow stepper stacks beneath label");
+        assert!(wide_step.vis.x > wide.inner_x + 200.0, "wide stepper aligns to right column");
 
         for (w, layout) in [(MIN_W, s.compute_layout(MIN_W)), (380.0, narrow), (520.0, wide)] {
             for c in &layout.controls {
@@ -3102,12 +3321,46 @@ mod tests {
     }
 
     #[test]
+    fn players_rows_switch_remove_add_and_follow() {
+        let cfg = Config::default();
+        let mut s = Settings::new(&cfg, false);
+        let (w, h) = (DEFAULT_W, DEFAULT_H);
+        let layout = s.compute_layout(w);
+        assert!(layout.find(ControlId::RemovePlayer(0)).is_none(), "built-ins can't be removed");
+
+        let (actions, _, _) = click_control(&mut s, ControlId::TogglePlayer(2), w, h);
+        let mut want = cfg.players.clone();
+        want[2].enabled = false;
+        assert_eq!(actions, vec![UiAction::SetPlayers(want.clone())]);
+
+        // A running app no entry covers gets a Follow row; browsers don't.
+        s.set_players(vec![
+            PlayerChoice { id: "org.mpris.MediaPlayer2.vlc".into(), name: "VLC".into(), followed: false },
+            PlayerChoice { id: "org.mpris.MediaPlayer2.chromium.instance9".into(), name: "Chromium".into(), followed: false },
+        ]);
+        assert_eq!(s.player_hints().collect::<Vec<_>>(), [0]);
+        let (actions, _, _) = click_control(&mut s, ControlId::AddPlayerHint(0), w, h);
+        want.push(PlayerEntry { name: "VLC".into(), enabled: true });
+        assert_eq!(actions, vec![UiAction::SetPlayers(want.clone())]);
+        assert_eq!(s.player_hints().count(), 0);
+
+        // Typing an existing but switched-off name turns it back on; custom rows can be removed.
+        s.player_input = "spotify".into();
+        let (actions, _, _) = click_control(&mut s, ControlId::AddPlayer, w, h);
+        want[2].enabled = true;
+        assert_eq!(actions, vec![UiAction::SetPlayers(want.clone())]);
+        let (actions, _, _) = click_control(&mut s, ControlId::RemovePlayer(6), w, h);
+        want.pop();
+        assert_eq!(actions, vec![UiAction::SetPlayers(want)]);
+    }
+
+    #[test]
     fn theme_steppers_and_reset_positions_emit_exact_actions() {
         let cfg = Config::default();
         let mut s = Settings::new(&cfg, false);
         s.set_players(vec![
-            PlayerChoice { id: "spotify".into(), name: "Spotify".into() },
-            PlayerChoice { id: "vlc".into(), name: "VLC".into() },
+            PlayerChoice { id: "spotify".into(), name: "Spotify".into(), followed: true },
+            PlayerChoice { id: "vlc".into(), name: "VLC".into(), followed: false },
         ]);
 
         // Header drag vs Close button hit areas.

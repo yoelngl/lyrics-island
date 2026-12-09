@@ -12,7 +12,7 @@ use base64::Engine;
 use serde::Deserialize;
 
 use super::{wait, Emitter, Msg, POLL};
-use crate::model::{ArtRef, Command, PlayerChoice, PlayerState, Status, Track};
+use crate::model::{ArtRef, Command, PlayerChoice, PlayerEntry, PlayerState, Status, Track};
 
 const PERL_LOADER: &str = "use DynaLoader; my $h = DynaLoader::dl_load_file($ARGV[0], 0) or die; \
     my $s = DynaLoader::dl_find_symbol($h, $ARGV[1]) or die; DynaLoader::dl_install_xsub('main::run', $s); run();";
@@ -105,7 +105,14 @@ struct Helper {
     heard: bool,
 }
 
-pub(super) fn run(_tx: Sender<Msg>, rx: Receiver<Msg>, mut preferred: Option<String>, mut emit: Emitter) {
+/// `_allow` is not applied: MediaRemote reports the system now-playing item without the app that owns it.
+pub(super) fn run(
+    _tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    mut preferred: Option<String>,
+    _allow: Vec<PlayerEntry>,
+    mut emit: Emitter,
+) {
     let mut helper = find_dylib().and_then(spawn_helper);
     let mut scripted: Option<String> = None;
     loop {
@@ -119,7 +126,10 @@ pub(super) fn run(_tx: Sender<Msg>, rx: Receiver<Msg>, mut preferred: Option<Str
                         if !force_script {
                             let choices = state
                                 .as_ref()
-                                .map(|_| vec![PlayerChoice { id: "MediaRemote".into(), name: "System Now Playing".into() }])
+                                .map(|_| {
+                                    let id = "MediaRemote".into();
+                                    vec![PlayerChoice { id, name: "System Now Playing".into(), followed: true }]
+                                })
                                 .unwrap_or_default();
                             emit.push_players(choices);
                             emit.push(state);
@@ -158,6 +168,7 @@ pub(super) fn run(_tx: Sender<Msg>, rx: Receiver<Msg>, mut preferred: Option<Str
         let Some(msg) = msg else { continue };
         match msg {
             Msg::Select(id) => preferred = id,
+            Msg::Allow(_) => {}
             Msg::Cmd(cmd) => match (helper.as_ref().filter(|_| use_helper), &scripted) {
                 (Some(h), _) => send_helper(&h.dylib, cmd, &mut emit),
                 (None, Some(player)) => send_script(player, cmd, &mut emit),
@@ -261,7 +272,7 @@ fn poll_script(preferred: Option<&str>) -> (Option<PlayerState>, Vec<PlayerChoic
     let choices = res
         .players
         .into_iter()
-        .map(|p| PlayerChoice { id: p.clone(), name: p })
+        .map(|p| PlayerChoice { id: p.clone(), name: p, followed: true })
         .collect();
     let state = res.info.and_then(|info| {
         let art = (!info.art_url.is_empty()).then(|| ArtRef::Url(info.art_url.clone()));

@@ -4,7 +4,9 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use crate::model::{Command, MediaEvent, PlayerChoice, PlayerState};
+use crate::model::{Command, MediaEvent, PlayerChoice, PlayerEntry, PlayerState};
+
+pub mod players;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -27,6 +29,9 @@ const SEEK_MS: f64 = 1500.0;
 pub(crate) enum Msg {
     Cmd(Command),
     Select(Option<String>),
+    /// New Players list, see `players::rank`. macOS can't tell which app owns MediaRemote's item, so ignores it.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Allow(Vec<PlayerEntry>),
     #[cfg(target_os = "linux")]
     BusWake,
     #[cfg(target_os = "linux")]
@@ -38,14 +43,18 @@ pub struct Media {
 }
 
 impl Media {
-    pub fn spawn(preferred: Option<String>, on_event: Box<dyn Fn(MediaEvent) + Send + 'static>) -> Media {
+    pub fn spawn(
+        preferred: Option<String>,
+        allow: Vec<PlayerEntry>,
+        on_event: Box<dyn Fn(MediaEvent) + Send + 'static>,
+    ) -> Media {
         let (tx, rx) = mpsc::channel();
         let tx_worker = tx.clone();
         std::thread::Builder::new()
             .name("media".into())
             .spawn(move || {
                 let emit = Emitter { on_event, last: None, sent: false, players: Vec::new() };
-                platform::run(tx_worker, rx, preferred, emit);
+                platform::run(tx_worker, rx, preferred, allow, emit);
             })
             .expect("spawn media thread");
         Media { tx }
@@ -57,6 +66,10 @@ impl Media {
 
     pub fn select_player(&self, id: Option<String>) {
         let _ = self.tx.send(Msg::Select(id));
+    }
+
+    pub fn set_allowed(&self, allow: Vec<PlayerEntry>) {
+        let _ = self.tx.send(Msg::Allow(allow));
     }
 }
 
@@ -157,7 +170,7 @@ mod tests {
         e.push(Some(state(5000, Status::Playing)));
         assert_eq!(*count.lock().unwrap(), 5);
 
-        let p = vec![PlayerChoice { id: "a".into(), name: "Spotify".into() }];
+        let p = vec![PlayerChoice { id: "a".into(), name: "Spotify".into(), followed: true }];
         e.push_players(p.clone());
         e.push_players(p);
         assert_eq!(*count.lock().unwrap(), 6);

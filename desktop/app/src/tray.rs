@@ -135,7 +135,7 @@ impl Tray {
         .ok()?;
 
         let icon = TrayIconBuilder::new()
-            .with_icon(Icon::from_rgba(icon_rgba(), ICON_SIZE as u32, ICON_SIZE as u32).expect("valid icon"))
+            .with_icon(Icon::from_rgba(icon_rgba(ICON_SIZE), ICON_SIZE as u32, ICON_SIZE as u32).expect("valid icon"))
             .with_tooltip("Lyrics Island")
             .with_menu(Box::new(menu))
             .build()
@@ -219,13 +219,14 @@ fn offset_label(ms: i64) -> String {
 
 const ICON_SIZE: usize = 32;
 
-/// White eighth note on a violet disc, antialiased by distance coverage.
-fn icon_rgba() -> Vec<u8> {
-    let cov = |d: f32| d.clamp(0.0, 1.0);
-    let mut px = Vec::with_capacity(ICON_SIZE * ICON_SIZE * 4);
-    for y in 0..ICON_SIZE {
-        for x in 0..ICON_SIZE {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+/// White eighth note on a violet disc, antialiased by distance coverage; drawn on a 32-unit grid scaled to `size`.
+pub(crate) fn icon_rgba(size: usize) -> Vec<u8> {
+    let s = size as f32 / 32.0;
+    let cov = |d: f32| (d * s).clamp(0.0, 1.0);
+    let mut px = Vec::with_capacity(size * size * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let (fx, fy) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
             let disc = cov(16.0 - (fx - 16.0).hypot(fy - 16.0));
             let head = cov(4.0 - (fx - 13.5).hypot(fy - 21.5));
             let stem = ((15.5..17.5).contains(&fx) && (8.0..21.5).contains(&fy)) as u8 as f32;

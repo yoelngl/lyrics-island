@@ -33,6 +33,15 @@ pub struct Track {
 pub struct PlayerChoice {
     pub id: String,
     pub name: String,
+    /// Whether an enabled `Config::players` entry covers this player (always true where the platform can't filter).
+    pub followed: bool,
+}
+
+/// One row of the Players list: a built-in app/website (see `media::BUILTINS`) or a custom app name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerEntry {
+    pub name: String,
+    pub enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,4 +224,6 @@ pub enum UiAction {
     SetHotkeys(crate::config::Hotkeys),
     SetAutostart(bool),
     SelectPlayer(Option<String>),
+    /// New Players list (`Config::players`).
+    SetPlayers(Vec<PlayerEntry>),
 }

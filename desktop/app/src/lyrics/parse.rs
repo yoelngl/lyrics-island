@@ -1,8 +1,10 @@
-//! LRC (incl. enhanced word tags) and TTML parsers producing model lines.
+//! LRC (incl. enhanced word tags), TTML, Netease YRC and provider JSON parsers producing model lines.
 
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
+use serde_json::Value;
 
+use super::str_of;
 use crate::model::{Line, Word};
 
 /// Word end not given by the source; resolved in `finalize`.
@@ -179,6 +181,93 @@ pub fn parse_ttml(ttml: &str) -> Option<Vec<Line>> {
     finalize(out)
 }
 
+/// Limusic's answer: `lines: [{time_ms, end_time_ms, text, words: [{text, start_ms, end_ms}]}]`.
+pub fn parse_limusic(v: &Value) -> Option<Vec<Line>> {
+    let lines = v["lines"].as_array()?.iter().filter_map(|l| {
+        let words = l["words"].as_array().into_iter().flatten().filter_map(|w| {
+            let start_ms = w["start_ms"].as_u64()?;
+            Some(Word { start_ms, end_ms: w["end_ms"].as_u64().unwrap_or(NO_END), text: w["text"].as_str()?.into() })
+        });
+        Some(timed_line(l["time_ms"].as_u64()?, l["end_time_ms"].as_u64(), str_of(&l["text"]), words.collect()))
+    });
+    finalize(lines.collect())
+}
+
+/// LyricsPlus (KPOE JSON). None when its song is more than 5 s off `dur`: its search strays onto other tracks.
+pub fn parse_kpoe(v: &Value, dur: u64) -> Option<Vec<Line>> {
+    if let Some(theirs) = v["metadata"]["totalDuration"].as_str().and_then(ttml_time) {
+        if (theirs as f64 / 1000.0 - dur as f64).abs() > 5.0 {
+            return None;
+        }
+    }
+    let ms = |x: &Value, k: &str| x[k].as_f64().map(|f| f.max(0.0).round() as u64);
+    // "Line" answers carry a syllabus too, untimed per word.
+    let word_timed = v["type"] == "Word";
+    let lines = v["lyrics"].as_array()?.iter().filter_map(|l| {
+        let start_ms = ms(l, "time")?;
+        let words = l["syllabus"].as_array().into_iter().flatten().filter(|_| word_timed).filter_map(|s| {
+            let start_ms = ms(s, "time")?;
+            Some(Word { start_ms, end_ms: ms(s, "duration").map_or(NO_END, |d| start_ms + d), text: str_of(&s["text"]).into() })
+        });
+        Some(timed_line(start_ms, ms(l, "duration").map(|d| start_ms + d), str_of(&l["text"]), words.collect()))
+    });
+    finalize(lines.collect())
+}
+
+/// Unison's `data`: TTML or LRC by `format`; "plain" has no timing.
+pub fn parse_unison(data: &Value) -> Option<Vec<Line>> {
+    let text = data["lyrics"].as_str()?;
+    match data["format"].as_str()? {
+        "ttml" => parse_ttml(text),
+        "lrc" => parse_lrc(text),
+        _ => None,
+    }
+}
+
+/// Netease YRC: `[start,dur](wstart,wdur,0)word…` per line; its JSON credit lines are skipped.
+pub fn parse_yrc(yrc: &str) -> Option<Vec<Line>> {
+    let num = |s: &str| s.trim().parse::<u64>().ok();
+    let lines = yrc.lines().filter_map(|raw| {
+        let (head, rest) = raw.strip_prefix('[')?.split_once(']')?;
+        let (start, dur) = head.split_once(',')?;
+        let start = num(start)?;
+        let mut words: Vec<Word> = Vec::new();
+        let mut i = 0;
+        while let Some(off) = rest[i..].find('(') {
+            let at = i + off;
+            let tag = rest[at + 1..].split_once(')').and_then(|(t, _)| {
+                let mut n = t.split(',');
+                let (s, d) = (num(n.next()?)?, num(n.next()?)?);
+                (num(n.next()?).is_some() && n.next().is_none()).then_some((s, d, t.len() + 2))
+            });
+            let Some((s, d, len)) = tag else {
+                // A literal "(" in the lyric belongs to the current word.
+                if let Some(w) = words.last_mut() {
+                    w.text.push_str(&rest[i..=at]);
+                }
+                i = at + 1;
+                continue;
+            };
+            if let Some(w) = words.last_mut() {
+                w.text.push_str(&rest[i..at]);
+            }
+            words.push(Word { start_ms: s, end_ms: s + d, text: String::new() });
+            i = at + len;
+        }
+        if let Some(w) = words.last_mut() {
+            w.text.push_str(&rest[i..]);
+        }
+        Some(timed_line(start, num(dur).map(|d| start + d), "", words))
+    });
+    finalize(lines.collect())
+}
+
+/// A line from a source that times it directly; with words, the text is theirs joined.
+fn timed_line(start_ms: u64, end_ms: Option<u64>, text: &str, words: Vec<Word>) -> Line {
+    let (text, words) = if words.is_empty() { (collapse(text), words) } else { normalize(words) };
+    Line { start_ms, end_ms: end_ms.filter(|&e| e > start_ms), text, words }
+}
+
 /// TTML clock values: "s.mmm", "m:s.mmm", "h:m:s.mmm", "12.3s".
 pub fn ttml_time(v: &str) -> Option<u64> {
     let v = v.trim();
@@ -322,7 +411,9 @@ fn finalize(mut out: Vec<Line>) -> Option<Vec<Line>> {
             }
         }
     }
-    (!lines.is_empty()).then_some(lines)
+    // Every line on one cue (Apple's untimed lyrics via LyricsPlus, some LRCs) is plain text, not synced.
+    let flat = lines.len() > 1 && lines.iter().all(|l| l.start_ms == lines[0].start_ms && l.words.is_empty());
+    (!lines.is_empty() && !flat).then_some(lines)
 }
 
 #[cfg(test)]
@@ -403,5 +494,72 @@ mod tests {
         assert_eq!(stamp_at("[1:02.345]", b'[', b']'), Some((62345, 10)));
         assert_eq!(stamp_at("[01:02.]", b'[', b']'), None);
         assert_eq!(stamp_at("[ti:x]", b'[', b']'), None);
+    }
+
+    fn json(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn limusic_answer() {
+        // Trimmed from lyrics.limusic.app/v1/lyrics/… (Blinding Lights).
+        let v = json(
+            r#"{"video_id":"H64a2ggVIWc","origin":"boidu","revision":1,"lines":[
+            {"time_ms":27395,"end_time_ms":28960,"text":"I been","agent":"v1","words":[
+              {"text":"I ","start_ms":27395,"end_ms":27549},{"text":"been","start_ms":27549,"end_ms":28960,"bg":true}]},
+            {"time_ms":30000,"text":"plain  line"},
+            {"text":"untimed"}]}"#,
+        );
+        let lines = parse_limusic(&v).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0].text.as_str(), lines[0].end_ms), ("I been", Some(28960)));
+        assert_eq!(lines[0].words, vec![w(27395, 27549, "I "), w(27549, 28960, "been")]);
+        assert_eq!((lines[1].text.as_str(), lines[1].words.len()), ("plain line", 0));
+        assert!(parse_limusic(&json(r#"{"lines":[],"instrumental":true}"#)).is_none());
+    }
+
+    #[test]
+    fn kpoe_words_length_check_and_flat() {
+        // Trimmed from lyricsplus.binimum.org/v2/lyrics/get (Blinding Lights).
+        let v = json(
+            r#"{"type":"Word","metadata":{"totalDuration":"3:21.570"},"lyrics":[
+            {"time":27395,"duration":1565,"text":"I been","syllabus":[{"time":27395,"duration":154,"text":"I "},{"time":27549,"duration":191,"text":"been"}]},
+            {"time":30189,"duration":2340,"text":"No syllables","syllabus":[]}]}"#,
+        );
+        let lines = parse_kpoe(&v, 200).unwrap();
+        assert_eq!((lines[0].start_ms, lines[0].end_ms), (27395, Some(28960)));
+        assert_eq!(lines[0].words, vec![w(27395, 27549, "I "), w(27549, 27740, "been")]);
+        assert_eq!((lines[1].text.as_str(), lines[1].words.len()), ("No syllables", 0));
+        assert!(parse_kpoe(&v, 188).is_none(), "another song's length");
+
+        let line_only = json(r#"{"type":"Line","lyrics":[{"time":1000,"duration":500,"text":"a","syllabus":[{"time":1000,"duration":500,"text":"a"}]}]}"#);
+        assert!(parse_kpoe(&line_only, 200).unwrap()[0].words.is_empty());
+        let flat = json(r#"{"type":"Word","metadata":{"totalDuration":""},"lyrics":[{"time":0,"duration":0,"text":"one","syllabus":[]},{"time":0,"duration":0,"text":"two","syllabus":[]}]}"#);
+        assert!(parse_kpoe(&flat, 171).is_none(), "untimed lyrics on one cue");
+    }
+
+    #[test]
+    fn unison_formats() {
+        let ttml = json(
+            r#"{"format":"ttml","lyrics":"<tt><body><div><p begin=\"0:16.929\" end=\"0:21.439\"><span begin=\"0:16.929\" end=\"0:17.855\">Baby,</span> <span begin=\"0:18.944\" end=\"0:19.448\">love</span></p></div></body></tt>"}"#,
+        );
+        assert_eq!(parse_unison(&ttml).unwrap()[0].words[1], w(18944, 19448, "love"));
+        let lrc = parse_unison(&json(r#"{"format":"lrc","lyrics":"[00:01.00]One\n[00:02.50]Two"}"#)).unwrap();
+        assert_eq!(lrc[1].start_ms, 2500);
+        assert!(parse_unison(&json(r#"{"format":"plain","lyrics":"One\nTwo"}"#)).is_none());
+    }
+
+    #[test]
+    fn netease_yrc() {
+        // From music.163.com/api/song/lyric/v1?yv=1 (Blinding Lights), with a credit JSON line.
+        let yrc = "{\"t\":0,\"c\":[{\"tx\":\"作词: \"},{\"tx\":\"Max Martin\"}]}\n\
+                   [41370,2430](41370,240,0)You (41610,210,0)don't(41820,300,0) (ooh)\n\
+                   [49590,1140](49590,240,0)I (49830,270,0)look(50100,0,0), (50100,360,0)around";
+        let lines = parse_yrc(yrc).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0].text.as_str(), lines[0].end_ms), ("You don't (ooh)", Some(43800)));
+        assert_eq!(lines[0].words, vec![w(41370, 41610, "You "), w(41610, 41820, "don't"), w(41820, 42120, " (ooh)")]);
+        assert_eq!(lines[1].text, "I look, around");
+        assert!(parse_yrc("[00:01.00]lrc line").is_none());
     }
 }

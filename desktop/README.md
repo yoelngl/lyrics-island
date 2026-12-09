@@ -9,7 +9,7 @@ A small native app for Windows, macOS and Linux that shows time-synced lyrics fo
 - **Karaoke highlight:** words light up as they are sung when the lyrics have word timings.
 - **Lyrics:** a local `.lrc` file if there is one, otherwise lrc.red, Better Lyrics, LRCLIB, KuGou, Netease and QQ Music, in that order. Only synced lyrics are used. Online results are cached in the user cache folder under `lyrics-island/desktop/`.
 
-Both overlay windows can be dragged; their positions are saved. **Lock position** (right-click menu or tray) stops the island from being dragged. In click-through mode the overlays ignore the mouse, so use the tray menu or a hotkey to turn it off again.
+Both overlay windows can be dragged; their positions are saved. **Lock position** (right-click menu or tray) stops the island from being dragged. In click-through mode the overlays ignore the mouse, so use the tray menu, a hotkey, or the app's dock entry to turn it off again: on Linux, **Settings** in the app icon's right-click menu (dock or app grid); on Windows, the **Settings** task in the jump list (right-click the app pinned to the taskbar or Start); on macOS, a Dock icon appears while the island is hidden or click-through is on, and its menu has **Settings…**.
 
 ## Install
 
@@ -48,7 +48,7 @@ On macOS, `target/release/libmr_helper.dylib` must sit in `Lyrics Island.app/Con
 
 ## Settings and config
 
-Choose **Settings...** in the tray menu (or run `lyrics-island --settings`) to configure appearance, lyric timing, media source, launch at login, local `.lrc` folders and global shortcuts (including an interactive shortcut recorder). Only one instance of `lyrics-island` can run at a time; starting a second process exits immediately.
+Choose **Settings...** in the tray menu (or run `lyrics-island --settings`) to configure appearance, lyric timing, media source, launch at login, local `.lrc` folders and global shortcuts (including an interactive shortcut recorder). Only one instance of `lyrics-island` can run at a time: launching it again (from the app menu or a terminal) shows the island if it was hidden, then exits; `lyrics-island --settings` opens Settings in the running copy.
 
 Settings are stored as `config.json` in:
 

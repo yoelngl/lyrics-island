@@ -3,6 +3,8 @@
 mod art;
 mod autostart;
 mod config;
+#[cfg(any(windows, target_os = "macos"))]
+mod dock;
 mod hotkeys;
 mod instance;
 mod lyrics;
@@ -28,6 +30,7 @@ use model::{ArtRef, Command, Lyrics, MediaEvent, PlayerState, Rgba, Theme, Track
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     OpenSettings,
+    ShowIsland,
     ToggleIsland,
     ToggleLock,
     ToggleDesktop,
@@ -160,6 +163,7 @@ impl App {
                 return;
             }
             Action::ToggleIsland => self.cfg.ui.island_visible = !self.cfg.ui.island_visible,
+            Action::ShowIsland => self.cfg.ui.island_visible = true,
             Action::ToggleLock => self.cfg.ui.island_locked = !self.cfg.ui.island_locked,
             Action::ToggleDesktop => self.cfg.ui.desktop_visible = !self.cfg.ui.desktop_visible,
             Action::ToggleClickThrough => self.cfg.ui.click_through = !self.cfg.ui.click_through,
@@ -236,6 +240,15 @@ impl App {
             }
             UiAction::SetAutostart(enable) => self.set_autostart(enable),
             UiAction::SelectPlayer(id) => self.set_preferred_player(id),
+            UiAction::SetPlayers(list) => {
+                if self.cfg.players != list {
+                    self.cfg.players = list;
+                    if let Some(m) = &self.media {
+                        m.set_allowed(self.cfg.players.clone());
+                    }
+                    self.sync_all_and_save();
+                }
+            }
         }
     }
 
@@ -263,9 +276,7 @@ impl App {
             ui.set_autostart_error(err);
             ui.sync_settings(&self.cfg, self.autostart);
         }
-        if let Some(t) = &self.tray {
-            t.sync(&self.cfg.ui, self.autostart, self.cfg.preferred_player.as_deref());
-        }
+        self.sync_shell();
     }
 
     fn on_config_file_changed(&mut self) {
@@ -279,6 +290,7 @@ impl App {
         let hotkeys_changed = new_cfg.hotkeys != self.cfg.hotkeys;
         let dirs_changed = new_cfg.lrc_dirs != self.cfg.lrc_dirs;
         let player_changed = new_cfg.preferred_player != self.cfg.preferred_player;
+        let allow_changed = new_cfg.players != self.cfg.players;
         self.cfg = new_cfg;
 
         if hotkeys_changed {
@@ -292,6 +304,11 @@ impl App {
                 m.select_player(self.cfg.preferred_player.clone());
             }
         }
+        if allow_changed {
+            if let Some(m) = &self.media {
+                m.set_allowed(self.cfg.players.clone());
+            }
+        }
         if dirs_changed {
             let cur = self.track.clone();
             self.refetch_lyrics_for(cur.as_ref());
@@ -299,19 +316,24 @@ impl App {
         if let Some(ui) = self.ui.as_mut() {
             ui.sync_settings(&self.cfg, self.autostart);
         }
-        if let Some(t) = &self.tray {
-            t.sync(&self.cfg.ui, self.autostart, self.cfg.preferred_player.as_deref());
-        }
+        self.sync_shell();
     }
 
     fn sync_all_and_save(&mut self) {
         if let Some(ui) = self.ui.as_mut() {
             ui.sync_settings(&self.cfg, self.autostart);
         }
+        self.sync_shell();
+        self.schedule_save();
+    }
+
+    /// Reflects the config in the tray and, on macOS, the Dock icon (shown while the overlays can't be clicked).
+    fn sync_shell(&self) {
         if let Some(t) = &self.tray {
             t.sync(&self.cfg.ui, self.autostart, self.cfg.preferred_player.as_deref());
         }
-        self.schedule_save();
+        #[cfg(target_os = "macos")]
+        dock::set_shown(!self.cfg.ui.island_visible || self.cfg.ui.click_through);
     }
 
     fn schedule_save(&mut self) {
@@ -368,10 +390,14 @@ impl ApplicationHandler<AppEvent> for App {
             self.cfg.preferred_player.as_deref(),
             self.proxy.clone(),
         );
+        #[cfg(any(windows, target_os = "macos"))]
+        dock::install(&self.proxy);
+        self.sync_shell();
         spawn_config_watcher(self.proxy.clone(), self.cfg_mtime);
         let proxy = self.proxy.clone();
         self.media = Some(media::Media::spawn(
             self.cfg.preferred_player.clone(),
+            self.cfg.players.clone(),
             Box::new(move |e| {
                 let _ = proxy.send_event(AppEvent::Media(e));
             }),

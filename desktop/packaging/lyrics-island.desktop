@@ -7,3 +7,8 @@ Icon=lyrics-island
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 StartupNotify=false
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Exec=lyrics-island --settings

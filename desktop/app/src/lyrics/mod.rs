@@ -1,4 +1,4 @@
-//! Synced lyrics: local .lrc files, then a disk cache, then online sources (port of lyrics.js).
+//! Synced lyrics: local .lrc files, then a disk cache, then online sources in Limusic's order, word-timed first.
 
 mod parse;
 mod text;
@@ -13,9 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{Line, Lyrics, Track};
-use parse::{parse_lrc, parse_ttml};
+use parse::{parse_kpoe, parse_limusic, parse_lrc, parse_ttml, parse_unison, parse_yrc};
 use text::{clean_artist, clean_title, enc, first_artist, title_matches};
 
+const LIMUSIC: &str = "https://lyrics.limusic.app";
+const UNISON: &str = "https://unison.betterlyrics.org/lyrics";
+const LYRICSPLUS: &str = "https://lyricsplus.binimum.org/v2/lyrics/get";
 const BETTER_API: &str = "https://api.betterlyrics.org";
 const LRC_RED: &str = "https://lrc.red";
 const KUGOU: &str = "https://lyrics.kugou.com";
@@ -24,6 +27,8 @@ const NETEASE: &str = "https://music.163.com";
 const QQ: &str = "https://c.y.qq.com";
 const BETTER_RETRY: Duration = Duration::from_secs(8);
 const NEGATIVE_TTL_MS: u64 = 3600 * 1000;
+/// A source and whether it can ever return word timing.
+type Provider = (fn(&Query) -> Found, bool);
 
 type Found = Option<(Vec<Line>, &'static str)>;
 
@@ -56,7 +61,8 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        let key = format!("{artist}\n{title}\n{dur}\n{}", track.album);
+        // v2: entries from before the word-first walk may hold line-only lyrics a word source now has.
+        let key = format!("v2\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     if let Some(hit) = cache.as_deref().and_then(read_cache) {
@@ -64,18 +70,21 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
     }
 
     let q = Query { title: &title, artist: &artist, first: first_artist(&artist), album: &track.album, dur };
-    let mut found = None;
-    let providers: [fn(&Query) -> Found; 6] = [lrc_red, better, lrclib, kugou, netease, qq];
-    for provider in providers {
-        if cancelled() {
-            return None;
-        }
-        found = provider(&q);
-        if found.is_some() {
-            break;
-        }
-    }
+    // Line-only sources (false) are skipped once a line-synced fallback is in hand.
+    let providers: [Provider; 9] = [
+        (limusic, true),
+        (unison, true),
+        (lyricsplus, true),
+        (lrc_red, true),
+        (better, true),
+        (lrclib, true),
+        (netease, true),
+        (qq, false),
+        (kugou, false),
+    ];
+    let mut found = walk(&providers, &q, cancelled)?;
     // The Better Lyrics browser extension fills the API cache when the song starts; give it time, then retry once.
+    // Only when nothing at all was found: a line-synced fallback shows now rather than 8 s later.
     if found.is_none() {
         for _ in 0..BETTER_RETRY.as_millis() / 100 {
             if cancelled() {
@@ -233,6 +242,48 @@ fn picks<'a>(
     ranked(list, q.dur, secs, |x| title_matches(name(x), q.title) && title_matches(&singers(x), q.first))
 }
 
+/// First hit with word timing; else the first line-synced one. None when cancelled.
+fn walk(providers: &[Provider], q: &Query, cancelled: impl Fn() -> bool) -> Option<Found> {
+    let mut fallback = None;
+    for &(provider, may_have_words) in providers {
+        if cancelled() {
+            return None;
+        }
+        if fallback.is_some() && !may_have_words {
+            continue;
+        }
+        match provider(q) {
+            Some(hit) if hit.0.iter().any(|l| !l.words.is_empty()) => return Some(Some(hit)),
+            hit => fallback = fallback.or(hit),
+        }
+    }
+    Some(fallback)
+}
+
+// shortcut: players expose no YouTube video id, so a placeholder id makes Limusic answer by name; pass the real id if one ever shows up.
+fn limusic(q: &Query) -> Found {
+    let url = format!(
+        "{LIMUSIC}/v1/lyrics/00000000000?title={}&artist={}&duration={}",
+        enc(q.title),
+        enc(q.artist),
+        q.dur
+    );
+    Some((parse_limusic(&json(&url, &[])?)?, "Limusic"))
+}
+
+fn unison(q: &Query) -> Found {
+    let url = format!("{UNISON}?song={}&artist={}&duration={}", enc(q.title), enc(q.artist), q.dur);
+    Some((parse_unison(&json(&url, &[])?["data"])?, "Unison"))
+}
+
+fn lyricsplus(q: &Query) -> Found {
+    let mut url = format!("{LYRICSPLUS}?title={}&artist={}&duration={}", enc(q.title), enc(q.artist), q.dur);
+    if !q.album.is_empty() {
+        url += &format!("&album={}", enc(q.album));
+    }
+    Some((parse_kpoe(&json(&url, &[])?, q.dur)?, "LyricsPlus"))
+}
+
 fn lrc_red(q: &Query) -> Found {
     let res = json(&format!("{LRC_RED}/api/v1?track={}&artist={}", enc(q.title), enc(q.first)), &[])?;
     let prefix = format!("{LRC_RED}/");
@@ -298,8 +349,9 @@ fn netease(q: &Query) -> Found {
     );
     // Copyright-restricted entries come back with empty lyrics; try the next match.
     hits.iter().take(3).find_map(|hit| {
-        let lrc = json(&format!("{NETEASE}/api/song/lyric?id={}&lv=1", param(&hit["id"])), &[])?;
-        Some((parse_lrc(lrc["lrc"]["lyric"].as_str()?)?, "Netease Cloud Music"))
+        let res = json(&format!("{NETEASE}/api/song/lyric/v1?id={}&lv=1&yv=1", param(&hit["id"])), &[])?;
+        let lines = res["yrc"]["lyric"].as_str().and_then(parse_yrc).or_else(|| parse_lrc(res["lrc"]["lyric"].as_str()?))?;
+        Some((lines, "Netease Cloud Music"))
     })
 }
 
@@ -324,6 +376,37 @@ fn qq(q: &Query) -> Found {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lines(words: bool) -> Vec<Line> {
+        let words = if words { vec![crate::model::Word { start_ms: 0, end_ms: 1, text: "a".into() }] } else { Vec::new() };
+        vec![Line { start_ms: 0, end_ms: None, text: "a".into(), words }]
+    }
+    fn miss(_: &Query) -> Found {
+        None
+    }
+    fn line_a(_: &Query) -> Found {
+        Some((lines(false), "a"))
+    }
+    fn line_b(_: &Query) -> Found {
+        Some((lines(false), "b"))
+    }
+    fn word(_: &Query) -> Found {
+        Some((lines(true), "w"))
+    }
+    fn unreachable(_: &Query) -> Found {
+        panic!("line-only source asked although a fallback exists")
+    }
+
+    #[test]
+    fn walk_prefers_words_then_first_lines() {
+        let q = Query { title: "t", artist: "a", first: "a", album: "", dur: 1 };
+        let source = |p: &[Provider]| walk(p, &q, || false).map(|f| f.map(|f| f.1));
+        assert_eq!(source(&[(miss, true), (line_a, true), (line_b, true), (word, true), (unreachable, false)]), Some(Some("w")));
+        assert_eq!(source(&[(line_a, true), (miss, true), (line_b, true), (unreachable, false)]), Some(Some("a")));
+        assert_eq!(source(&[(miss, true), (line_b, false)]), Some(Some("b")));
+        assert_eq!(source(&[(miss, true)]), Some(None));
+        assert!(walk(&[(word, true)], &q, || true).is_none());
+    }
 
     #[test]
     fn decodes_file_urls() {

@@ -53,7 +53,7 @@ esac
 
 while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-        Exec=*) printf '%s\n' "$EXEC_LINE" ;;
+        Exec=lyrics-island*) printf '%s%s\n' "$EXEC_LINE" "${line#Exec=lyrics-island}" ;;
         *) printf '%s\n' "$line" ;;
     esac
 done < "$SCRIPT_DIR/packaging/lyrics-island.desktop" > "$DESKTOP_DEST"

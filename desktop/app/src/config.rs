@@ -3,12 +3,13 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::model::UiConfig;
+use crate::media::players;
+use crate::model::{PlayerEntry, UiConfig};
 use crate::Action;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub ui: UiConfig,
@@ -17,6 +18,47 @@ pub struct Config {
     pub hotkeys: Hotkeys,
     /// Pinned player id (bus name / app id), or None for automatic choice.
     pub preferred_player: Option<String>,
+    /// Apps and websites lyrics follow, in priority order; built-ins can only be switched off. All off follows nothing.
+    #[serde(deserialize_with = "players_compat")]
+    pub players: Vec<PlayerEntry>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            ui: UiConfig::default(),
+            lrc_dirs: Vec::new(),
+            hotkeys: Hotkeys::default(),
+            preferred_player: None,
+            players: players::default_entries(),
+        }
+    }
+}
+
+/// Reads `[{"name", "enabled"}]` and the interim `["name", ...]` list. Interim lists become the built-ins in
+/// default order followed by the user's other names; `Config::sanitized` dedupes and appends missing built-ins.
+fn players_compat<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PlayerEntry>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Name(String),
+        Entry {
+            name: String,
+            #[serde(default = "enabled_default")]
+            enabled: bool,
+        },
+    }
+    fn enabled_default() -> bool {
+        true
+    }
+    let stored = Vec::<Stored>::deserialize(d)?;
+    let interim = stored.iter().all(|s| matches!(s, Stored::Name(_)));
+    let mut out = if interim { players::default_entries() } else { Vec::new() };
+    out.extend(stored.into_iter().map(|s| match s {
+        Stored::Name(name) => PlayerEntry { name, enabled: true },
+        Stored::Entry { name, enabled } => PlayerEntry { name, enabled },
+    }));
+    Ok(out)
 }
 
 /// Accelerator strings in global-hotkey syntax, e.g. "Ctrl+Alt+L"; empty disables.
@@ -86,6 +128,19 @@ impl Config {
         self.ui = self.ui.sanitized();
         if self.preferred_player.as_deref().is_some_and(|s| s.trim().is_empty()) {
             self.preferred_player = None;
+        }
+        let mut seen = Vec::new();
+        self.players.retain_mut(|p| {
+            p.name = p.name.trim().to_owned();
+            let key = players::normalize(&p.name);
+            let keep = !key.is_empty() && !seen.contains(&key);
+            seen.push(key);
+            keep
+        });
+        for b in &players::BUILTINS {
+            if !seen.contains(&players::normalize(b.name)) {
+                self.players.push(PlayerEntry { name: b.name.into(), enabled: true });
+            }
         }
         self
     }
@@ -181,6 +236,8 @@ mod tests {
         cfg.preferred_player = Some("org.mpris.MediaPlayer2.spotify".into());
         cfg.lrc_dirs.push(PathBuf::from("/music/lrc"));
         cfg.hotkeys.play_pause = "Ctrl+Shift+Space".into();
+        cfg.players[1].enabled = false;
+        cfg.players.insert(0, PlayerEntry { name: "VLC".into(), enabled: true });
         cfg.save_to(&path);
         assert_eq!(Config::load_from(&path), cfg);
 
@@ -195,6 +252,38 @@ mod tests {
         assert_eq!(partial.ui.island_font_pt, 18.0);
         assert_eq!(partial.ui.theme, Theme::Dark);
         assert_eq!(partial.hotkeys, Hotkeys::default());
+        assert_eq!(partial.players, players::default_entries(), "old configs get the default player list");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn players_migrate_from_interim_strings_and_gain_new_builtins() {
+        let names = |c: &Config| c.players.iter().map(|p| (p.name.clone(), p.enabled)).collect::<Vec<_>>();
+        let parse = |s: &str| serde_json::from_str::<Config>(s).unwrap().sanitized();
+
+        let old = parse(r#"{"players":["Spotify"," vlc ","","youtube music"]}"#);
+        let mut want: Vec<_> = players::BUILTINS.iter().map(|b| (b.name.to_owned(), true)).collect();
+        want.push(("vlc".into(), true));
+        assert_eq!(names(&old), want, "built-ins first in default order, then extra names");
+
+        let new = parse(r#"{"players":[{"name":"Spotify","enabled":false},{"name":"Deezer"},{"name":"Limusic","enabled":true}]}"#);
+        let got = names(&new);
+        assert_eq!(&got[..3], [("Spotify".into(), false), ("Deezer".into(), true), ("Limusic".into(), true)]);
+        assert_eq!(
+            got[3..].iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            ["YouTube Music", "SoundCloud", "BitChord", "Apple Music"],
+            "missing built-ins appended in default order"
+        );
+        assert_eq!(parse("{}").players, players::default_entries());
+    }
+
+    #[test]
+    fn config_files_survive_bad_json() {
+        let dir = std::env::temp_dir().join(format!("lyrics-island-cfg-bad-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
 
         fs::write(&path, "{not json").unwrap();
         assert_eq!(Config::load_from(&path), Config::default());

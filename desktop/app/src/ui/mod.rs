@@ -565,6 +565,8 @@ impl Ui {
             }
         }
         self.sync_island_input_rect(now);
+        let dscale = self.desk_s.window.scale_factor() as f32;
+        self.desk_s.set_input_rect(None, dscale, self.cfg.click_through);
 
         let fast_anim = (self.isl_s.shown
             && (self.isl.transitioning(now) || !self.isl_s.fade.done(now) || self.scrub_frac.is_some()))
@@ -1131,11 +1133,15 @@ impl Surface {
     }
 
     fn set_input_rect(&mut self, rect: Option<(i32, i32, u32, u32)>, scale: f32, click_through: bool) {
-        let _ = self.window.set_cursor_hittest(!click_through);
+        // Not winit's set_cursor_hittest: it resets the shape to the full window behind the presenter's cache.
+        // Wayland can't unmap (winit's set_visible is a no-op), so a hidden overlay must take no input.
         #[cfg(target_os = "linux")]
-        self.presenter.set_input_rect(rect, scale, click_through);
+        self.presenter.set_input_rect(if self.want { rect } else { Some((0, 0, 0, 0)) }, scale, click_through);
         #[cfg(not(target_os = "linux"))]
-        let _ = (rect, scale);
+        {
+            let _ = self.window.set_cursor_hittest(!click_through);
+            let _ = (rect, scale);
+        }
     }
 
     fn redraw(&mut self) {

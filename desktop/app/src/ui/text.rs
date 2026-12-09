@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use cosmic_text::{
-    Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, FontSystem, Metrics, Shaping, SwashCache,
+    fontdb, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, FontSystem, Metrics, Shaping, SwashCache,
     SwashContent, Weight, Wrap,
 };
 use tiny_skia::Pixmap;
@@ -82,7 +82,8 @@ impl Label {
             Ellipsize::End(EllipsizeHeightLimit::Lines(lines))
         });
         b.set_size(Some(max_w.max(1.0)), None);
-        b.set_text(&self.text, &Attrs::new().weight(Weight(st.weight)), Shaping::Advanced, None);
+        let weight = t.face_weight(st.weight);
+        b.set_text(&self.text, &Attrs::new().weight(weight), Shaping::Advanced, None);
         b.shape_until_scroll(&mut t.fs, false);
     }
 
@@ -94,7 +95,26 @@ impl Label {
 
 impl Text {
     pub fn new() -> Self {
-        Self { fs: FontSystem::new(), cache: SwashCache::new() }
+        let mut fs = FontSystem::new();
+        // cosmic-text hard-codes "Open Sans" as sans-serif; use the first UI family that is really installed
+        // so weight matching below has a family to match within.
+        let db = fs.db_mut();
+        let family = ["Open Sans", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans", "FreeSans"]
+            .into_iter()
+            .find(|f| db.faces().any(|face| face.families.iter().any(|(n, _)| n == f)));
+        if let Some(f) = family {
+            db.set_sans_serif_family(f);
+        }
+        Self { fs, cache: SwashCache::new() }
+    }
+
+    /// Nearest weight the sans-serif family really has (CSS matching). cosmic-text only matches exact
+    /// weights, so e.g. 500 without a Medium face lands on any font that has one, often a partial or
+    /// emoji font whose spaces and digits are huge.
+    fn face_weight(&self, w: u16) -> Weight {
+        let db = self.fs.db();
+        let q = fontdb::Query { families: &[fontdb::Family::SansSerif], weight: Weight(w), ..Default::default() };
+        db.query(&q).and_then(|id| db.face(id)).map_or(Weight(w), |f| f.weight)
     }
 
     /// Draws `label` with its top-left at `pos = (x, y)` physical px.
@@ -119,7 +139,15 @@ impl Text {
         let cx1 = clip.2.min(pw as f32);
         let cy1 = (clip.3.min(ph as f32)).ceil() as i32;
         let data = pm.data_mut();
-        for run in label.buf.layout_runs() {
+        for (i, run) in label.buf.layout_runs().enumerate() {
+            // With ellipsizing on, cosmic-text starts wrapped lines with the breaking space; hang it left.
+            let lead: f32 = if i == 0 {
+                0.0
+            } else {
+                let blank = |g: &&cosmic_text::LayoutGlyph| label.text[g.start..g.end].chars().all(char::is_whitespace);
+                run.glyphs.iter().take_while(blank).map(|g| g.w).sum()
+            };
+            let x = x - lead;
             let cut = karaoke.as_ref().map(|(word, frac)| {
                 let (a, b) = run
                     .glyphs

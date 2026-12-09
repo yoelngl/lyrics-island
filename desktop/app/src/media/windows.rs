@@ -14,8 +14,9 @@ use ::windows::Media::Control::{
 use ::windows::Storage::Streams::DataReader;
 use ::windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
+use super::players::{self, Seen};
 use super::{wait, Emitter, Msg, POLL};
-use crate::model::{ArtRef, Command, PlayerChoice, PlayerState, Status, Track};
+use crate::model::{ArtRef, Command, PlayerChoice, PlayerEntry, PlayerState, Status, Track};
 
 /// Seconds between 1601-01-01 (WinRT DateTime epoch) and 1970-01-01.
 const EPOCH_DIFF_S: i64 = 11_644_473_600;
@@ -23,7 +24,13 @@ const EPOCH_DIFF_S: i64 = 11_644_473_600;
 /// Thumbnails are only fetched once per track; keyed by app + title + artist + album.
 type ArtCache = Option<((String, String, String, String), Arc<Vec<u8>>)>;
 
-pub(super) fn run(_tx: Sender<Msg>, rx: Receiver<Msg>, mut preferred: Option<String>, mut emit: Emitter) {
+pub(super) fn run(
+    _tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    mut preferred: Option<String>,
+    mut allow: Vec<PlayerEntry>,
+    mut emit: Emitter,
+) {
     // Ignoring the result: a fresh thread can't already be in a conflicting apartment.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     let mut manager: Option<Manager> = None;
@@ -32,12 +39,13 @@ pub(super) fn run(_tx: Sender<Msg>, rx: Receiver<Msg>, mut preferred: Option<Str
         if manager.is_none() {
             manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
         }
-        let (session, choices) = pick_session(manager.as_ref(), preferred.as_deref());
+        let (session, choices) = pick_session(manager.as_ref(), preferred.as_deref(), &allow);
         emit.push_players(choices);
         emit.push(session.as_ref().and_then(|s| sample(s, &mut art).ok().flatten()));
         match wait(&rx, POLL) {
             None => return,
             Some(Some(Msg::Select(id))) => preferred = id,
+            Some(Some(Msg::Allow(list))) => allow = list,
             Some(Some(Msg::Cmd(cmd))) => {
                 if let Some(s) = &session {
                     match cmd {
@@ -67,10 +75,18 @@ pub(super) fn run(_tx: Sender<Msg>, rx: Receiver<Msg>, mut preferred: Option<Str
     }
 }
 
-fn pick_session(manager: Option<&Manager>, preferred: Option<&str>) -> (Option<Session>, Vec<PlayerChoice>) {
+/// The pinned session, else the followed session earliest in `allow`, the system's current session winning ties.
+/// Browser sessions carry no page title here, so websites are never matched on Windows.
+fn pick_session(
+    manager: Option<&Manager>,
+    preferred: Option<&str>,
+    allow: &[PlayerEntry],
+) -> (Option<Session>, Vec<PlayerChoice>) {
     let Some(m) = manager else { return (None, Vec::new()) };
+    let current = m.GetCurrentSession().and_then(|s| s.SourceAppUserModelId()).map(|h| h.to_string()).ok();
     let mut choices = Vec::new();
     let mut pinned = None;
+    let mut best: Option<(usize, Session)> = None;
     if let Ok(list) = m.GetSessions() {
         for i in 0..list.Size().unwrap_or(0) {
             let Ok(s) = list.GetAt(i) else { continue };
@@ -78,18 +94,23 @@ fn pick_session(manager: Option<&Manager>, preferred: Option<&str>) -> (Option<S
             if id.is_empty() {
                 continue;
             }
+            let name = pretty_app_id(&id);
+            let rank = players::rank(allow, &Seen { id: &id, name: &name, titles: &[] });
             if preferred == Some(id.as_str()) {
                 pinned = Some(s);
+            } else if let Some(rank) = rank {
+                let rank = rank * 2 + usize::from(current.as_deref() != Some(id.as_str()));
+                if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+                    best = Some((rank, s));
+                }
             }
-            let name = pretty_app_id(&id);
             if !choices.iter().any(|c: &PlayerChoice| c.id == id) {
-                choices.push(PlayerChoice { id, name });
+                choices.push(PlayerChoice { id, name, followed: rank.is_some() });
             }
         }
     }
     choices.sort_by(|a, b| a.name.cmp(&b.name));
-    let active = pinned.or_else(|| m.GetCurrentSession().ok());
-    (active, choices)
+    (pinned.or(best.map(|(_, s)| s)), choices)
 }
 
 fn pretty_app_id(id: &str) -> String {
