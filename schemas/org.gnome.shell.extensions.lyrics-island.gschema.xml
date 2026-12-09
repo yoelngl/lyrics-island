@@ -27,5 +27,15 @@
       <summary>Island color theme</summary>
       <description>system follows the desktop light/dark style.</description>
     </key>
+    <key name="karaoke" type="b">
+      <default>true</default>
+      <summary>Karaoke highlight</summary>
+      <description>Highlight the sung part of the current line word by word when the lyrics have word timing.</description>
+    </key>
+    <key name="players" type="a(sb)">
+      <default>[('YouTube Music', true), ('SoundCloud', true), ('Spotify', true), ('Limusic', true), ('BitChord', true), ('Apple Music', true)]</default>
+      <summary>Apps and websites to show lyrics for</summary>
+      <description>(name, enabled) pairs; earlier entries win when several play. Names other than the built-in ones are custom apps, matched by MPRIS bus name or app name (case, spaces, - and _ ignored) and by browser window title. An empty or all-off list follows no player.</description>
+    </key>
   </schema>
 </schemalist>

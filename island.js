@@ -132,6 +132,8 @@ export const Island = GObject.registerClass({
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._line.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        // The highlight takes the label's themed color, so repaint when the theme or font changes.
+        this._line.connect('style-changed', () => this._paintKaraoke(this._line));
         this._barsSmall = new Bars(Math.round(h * 0.5));
 
         this._compact.add_child(this._artSmall);
@@ -173,6 +175,7 @@ export const Island = GObject.registerClass({
             l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._cur.clutter_text.line_wrap = true;
         this._cur.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._cur.connect('style-changed', () => this._paintKaraoke(this._cur));
         lyrics.add_child(this._prev);
         lyrics.add_child(this._cur);
         lyrics.add_child(this._next);
@@ -257,6 +260,7 @@ export const Island = GObject.registerClass({
         if (!label.get_stage() || !this.visible || !label.visible) {
             label.text = text;
             delete label._pendingText;
+            this._paintKaraoke(label);
             label.opacity = 255;
             label.translation_y = 0;
             after?.();
@@ -279,6 +283,7 @@ export const Island = GObject.registerClass({
                     return;
                 label.text = label._pendingText ?? text;
                 delete label._pendingText;
+                this._paintKaraoke(label);
                 label.translation_y = 6;
                 after?.();
                 label.ease({opacity: 255, translation_y: 0, duration: 200, mode: EASE});
@@ -440,7 +445,38 @@ export const Island = GObject.registerClass({
             this._swapText(this._cur, cur);
         else
             this._cur.text = cur;
+        this._paintKaraoke(this._cur);
         this._next.text = next;
+    }
+
+    /** Highlights the first `n` UTF-16 units of `text` wherever that line is showing; null text turns it off. */
+    setKaraoke(text, n) {
+        const k = text === null ? null : {text, n};
+        if (k?.text === this._karaoke?.text && k?.n === this._karaoke?.n)
+            return;
+        this._karaoke = k;
+        this._paintKaraoke(this._line);
+        this._paintKaraoke(this._cur);
+    }
+
+    /** Sung part in the label's own color, the rest dimmed (works on light and dark); plain text otherwise. */
+    _paintKaraoke(label) {
+        // Mid-swap the label still shows the old line; the swap repaints once the new text is in.
+        if (label._pendingText !== undefined)
+            return;
+        const k = this._karaoke;
+        if (k && label.text === k.text && label.get_stage()) {
+            const c = label.get_theme_node().get_foreground_color();
+            const fg = `#${[c.red, c.green, c.blue].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+            const esc = s => GLib.markup_escape_text(s, -1);
+            // Explicit foreground: cogl-pango may skip an alpha-only attribute. 60% keeps the unsung part readable.
+            label.clutter_text.set_markup(
+                `${esc(k.text.slice(0, k.n))}<span foreground="${fg}" fgalpha="60%">${esc(k.text.slice(k.n))}</span>`);
+            label._karaoke = true;
+        } else if (label._karaoke) {
+            label.clutter_text.set_text(label.text);
+            label._karaoke = false;
+        }
     }
 
     setProgress(pos, length) {

@@ -12,6 +12,23 @@ const RESYNC_EVERY_TICKS = 10;
 
 const isCancelled = e => e?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
 
+/** UTF-16 length of the sung part of a word-timed line at `t`: earlier words plus the elapsed share of the current one. */
+function sungLength(line, t) {
+    let off = 0, cur = null;
+    for (const w of line.words) {
+        if (w.start > t)
+            break;
+        off += cur?.text.length ?? 0;
+        cur = w;
+    }
+    if (!cur)
+        return 0;
+    // Code points, so the split never lands inside a surrogate pair.
+    const chars = Array.from(cur.text.trimEnd());
+    const frac = Math.min(1, (t - cur.start) / Math.max(1, cur.end - cur.start));
+    return off + chars.slice(0, Math.round(chars.length * frac)).join('').length;
+}
+
 export default class LyricsIslandExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
@@ -31,9 +48,10 @@ export default class LyricsIslandExtension extends Extension {
         this._island.connect('next', () => this._player?.next());
         this._island.connect('previous', () => this._player?.previous());
 
-        this._offsetId = this._settings.connect('changed::lyric-offset', () => this._tick(true));
+        // Offset and karaoke apply at once, even while paused.
+        this._settingsId = this._settings.connect('changed', () => this._tick(true));
 
-        this._watcher = new MprisWatcher();
+        this._watcher = new MprisWatcher(this._settings);
         this._watcher.connect('update', () => this._onUpdate());
         this._watcher.connect('position', () => this._tick());
         this._watcher.start();
@@ -45,7 +63,7 @@ export default class LyricsIslandExtension extends Extension {
         this._artCancellable?.cancel();
         this._watcher.destroy();
         this._watcher = null;
-        this._settings.disconnect(this._offsetId);
+        this._settings.disconnect(this._settingsId);
         this._island.destroy();
         this._island = null;
         this._provider.destroy();
@@ -180,6 +198,7 @@ export default class LyricsIslandExtension extends Extension {
                 this._lineIdx = -1;
                 this._island.setLines(fallback, '', fallback, '');
             }
+            this._island.setKaraoke(null, 0);
             return;
         }
 
@@ -211,11 +230,13 @@ export default class LyricsIslandExtension extends Extension {
         const next = (idx + 1 < lines.length) ? (lines[idx + 1].text || '') : '';
 
         const stateKey = `${compactText}\n${cur}\n${prev}\n${next}`;
-        if (!force && stateKey === this._lastStateKey)
-            return;
-        this._lastStateKey = stateKey;
-        this._lineIdx = idx;
+        if (force || stateKey !== this._lastStateKey) {
+            this._lastStateKey = stateKey;
+            this._lineIdx = idx;
+            this._island.setLines(compactText, prev, cur, next);
+        }
 
-        this._island.setLines(compactText, prev, cur, next);
+        const karaoke = isLineActive && curLine.words.length > 0 && this._settings.get_boolean('karaoke');
+        this._island.setKaraoke(karaoke ? curLine.text : null, karaoke ? sungLength(curLine, t) : 0);
     }
 }
