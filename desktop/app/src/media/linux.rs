@@ -263,7 +263,7 @@ fn poll(
             None => Vec::new(),
         };
         let seen = Seen { id: name, name: &label, titles: &titles };
-        let rank = lookup.sticky.rank(allow, &seen, &state.track.title, &state.track.artist);
+        let rank = lookup.sticky.rank(allow, &seen, &state.track.album);
         let pinned = preferred == Some(name.as_str());
         choices.push(PlayerChoice { id: name.clone(), name: label, followed: rank.is_some() });
         // An explicit pin follows its player even when no entry does.

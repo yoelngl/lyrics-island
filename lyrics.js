@@ -386,16 +386,25 @@ export function playerRank(entries, busName, identity = '', titles = []) {
 }
 
 /**
- * Sticky site match for a browser player: window titles that matched an entry stay in force while the player keeps
- * the same `track` (e.g. "title\nartist"), so switching tabs doesn't drop it. `memo` is the player's last return value's
- * memo (null at first); returns the titles to rank with and the memo to keep.
+ * Sticky site match for a browser player: window titles that matched an entry stay in force until another listed
+ * site is seen or the player leaves the bus, so a playlist in a background tab keeps its lyrics from song to song.
+ * `memo` is the last return value's memo (null at first); returns the titles to rank with and the memo to keep.
  */
-export function stickyTitles(memo, entries, busName, identity, track, titles) {
+export function stickyTitles(memo, entries, busName, identity, titles) {
     if (playerRank(entries, busName, identity, titles) !== null)
-        return {titles, memo: {track, titles}};
-    if (memo?.track === track)
-        return {titles: memo.titles, memo};
-    return {titles, memo: null};
+        return {titles, memo: {titles}};
+    return memo ? {titles: memo.titles, memo} : {titles, memo: null};
+}
+
+/**
+ * Rank for a browser player whose site was never seen (its tab stayed in the background): a track with an album is
+ * music from a site, so it gets the first enabled built-in music site; plain videos (no album) stay unmatched (null).
+ */
+export function guessSiteRank(entries, album) {
+    if (!album?.trim())
+        return null;
+    const i = entries.findIndex(([name, enabled]) => enabled && builtinPlayer(name)?.site);
+    return i < 0 ? null : i;
 }
 
 /** Returns the two most different colors [[r, g, b], [r, g, b]] of the art at a file:// URI, or null. */

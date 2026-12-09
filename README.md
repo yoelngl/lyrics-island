@@ -73,7 +73,7 @@ gsettings --schemadir ~/.local/share/gnome-shell/extensions/lyrics-island@b-log/
 
 Apps are matched by MPRIS bus name or app name, ignoring case, spaces, `-` and `_`. A custom entry matches an app containing its name, or a browser window whose title contains it as typed.
 
-Browsers (Chrome, Chromium, Firefox, Brave, Edge, Vivaldi, Opera, Zen, LibreWolf, Epiphany) don't tell MPRIS which site is playing, so the extension reads the titles of that browser's windows every 2 seconds. Once a window title has shown the site, the match holds until the track changes, so switching tabs keeps the lyrics. A new track playing in a background tab is followed once its tab has been in front.
+Browsers (Chrome, Chromium, Firefox, Brave, Edge, Vivaldi, Opera, Zen, LibreWolf, Epiphany) don't tell MPRIS which site is playing, so the extension reads the titles of that browser's windows every 2 seconds. Once a window title has shown the site, the match holds until another listed site is seen or the browser closes, so a playlist keeps its lyrics from song to song in a background tab.
 
 Built-in entries can be switched off but not removed. In the preferences window, add your own app by name; players that are open but not in the list are offered with a Follow button.
 

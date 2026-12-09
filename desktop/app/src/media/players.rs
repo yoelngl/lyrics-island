@@ -98,37 +98,37 @@ pub fn entry_match(entry: &PlayerEntry, p: &Seen) -> Option<Why> {
         .map(|s| Why::Site((*s).to_owned()))
 }
 
-/// Remembers which entry a browser player matched, for as long as it plays the same track. The site is only
-/// visible while its tab is the active one, so a song keeps its match after the user switches tabs. Only Linux
-/// sees browser titles.
+/// Remembers which entry a browser player matched, until another listed site is seen or it leaves the bus. The
+/// site is only visible while its tab is the active one, so a playlist in a background tab keeps its match from
+/// song to song. No reset on Stopped: browsers report it for an instant between songs. Only Linux sees titles.
 #[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
 pub struct StickySites {
-    /// Player id -> (track title, artist, normalized entry name).
-    seen: HashMap<String, (String, String, String)>,
+    /// Player id -> normalized entry name.
+    seen: HashMap<String, String>,
 }
 
 #[cfg(any(target_os = "linux", test))]
 impl StickySites {
-    /// `rank`, but a browser player whose site can't be seen keeps the entry it matched for its current track.
-    pub fn rank(&mut self, entries: &[PlayerEntry], p: &Seen, title: &str, artist: &str) -> Option<usize> {
+    /// `rank`, but a browser player whose site can't be seen keeps the entry it last matched. Never seen (its tab
+    /// stayed in the background): a track with an album is music from a site, so it gets the first enabled music
+    /// site; plain videos (no album) stay unmatched.
+    pub fn rank(&mut self, entries: &[PlayerEntry], p: &Seen, album: &str) -> Option<usize> {
         let fresh = rank(entries, p);
         if browser_token(p.id, p.name).is_none() {
             return fresh;
         }
         if let Some(i) = fresh {
-            self.seen.insert(p.id.to_owned(), (title.to_owned(), artist.to_owned(), normalize(&entries[i].name)));
+            self.seen.insert(p.id.to_owned(), normalize(&entries[i].name));
             return Some(i);
         }
-        match self.seen.get(p.id) {
-            Some((t, a, e)) if t == title && a == artist => {
-                entries.iter().position(|x| x.enabled && normalize(&x.name) == *e)
-            }
-            _ => {
-                self.seen.remove(p.id);
-                None
-            }
+        if let Some(e) = self.seen.get(p.id) {
+            return entries.iter().position(|x| x.enabled && normalize(&x.name) == *e);
         }
+        if album.trim().is_empty() {
+            return None;
+        }
+        entries.iter().position(|x| x.enabled && builtin(&x.name).is_some_and(|b| !b.site.is_empty()))
     }
 
     /// Forgets players that left the bus.
@@ -196,22 +196,30 @@ mod tests {
     }
 
     #[test]
-    fn site_match_sticks_while_the_track_stays() {
+    fn site_match_sticks_until_the_player_leaves() {
         let list = default_entries();
         let chrome = "org.mpris.MediaPlayer2.chromium.instance7";
         let yt = ["Song A - YouTube Music - Google Chrome".to_owned()];
         let mail = ["Inbox - Gmail - Google Chrome".to_owned()];
         let mut sticky = StickySites::default();
-        let mut r = |titles: &[String], title| sticky.rank(&list, &seen(chrome, "Google Chrome", titles), title, "Artist");
-        assert_eq!(r(&yt, "Song A"), Some(0), "matched by title");
-        assert_eq!(r(&mail, "Song A"), Some(0), "tab switched away, same track: still matched");
-        assert_eq!(r(&[], "Song A"), Some(0));
-        assert_eq!(r(&mail, "Song B"), None, "new track without the site in view: unmatched");
-        assert_eq!(r(&mail, "Song A"), None, "forgotten once the track changed");
+        let mut r = |titles: &[String]| sticky.rank(&list, &seen(chrome, "Google Chrome", titles), "");
+        assert_eq!(r(&[]), None, "never seen: unmatched");
+        assert_eq!(r(&yt), Some(0), "matched by title");
+        assert_eq!(r(&mail), Some(0), "tab switched away: still matched");
+        assert_eq!(r(&[]), Some(0), "next song in a background tab: still matched");
+        assert_eq!(r(&["Song B - SoundCloud - Google Chrome".to_owned()]), Some(1), "another site in view wins");
 
         let mut sticky = StickySites::default();
-        sticky.rank(&list, &seen(chrome, "Google Chrome", &yt), "Song A", "Artist");
+        sticky.rank(&list, &seen(chrome, "Google Chrome", &yt), "");
         sticky.retain(|_| false);
-        assert_eq!(sticky.rank(&list, &seen(chrome, "Google Chrome", &[]), "Song A", "Artist"), None, "player left");
+        assert_eq!(sticky.rank(&list, &seen(chrome, "Google Chrome", &[]), ""), None, "player left");
+
+        // Tab never in front: music (has an album) goes to the first enabled site; a video (no album) doesn't.
+        let mut sticky = StickySites::default();
+        assert_eq!(sticky.rank(&list, &seen(chrome, "Google Chrome", &mail), "After Hours"), Some(0));
+        assert_eq!(sticky.rank(&list, &seen(chrome, "Google Chrome", &mail), ""), None);
+        let mut off = default_entries();
+        off[0].enabled = false;
+        assert_eq!(sticky.rank(&off, &seen(chrome, "Google Chrome", &mail), "After Hours"), Some(1), "next site");
     }
 }

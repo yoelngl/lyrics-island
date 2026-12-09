@@ -2,7 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
-import {browserOf, playerRank, stickyTitles} from './lyrics.js';
+import {browserOf, guessSiteRank, playerRank, stickyTitles} from './lyrics.js';
 
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
@@ -278,15 +278,18 @@ export class MprisWatcher extends Signals.EventEmitter {
         let best = null;
         let bestScore = -1;
         for (const p of this._players.values()) {
-            // A browser keeps a site it matched until its track changes, even after the tab goes to the background.
+            // A browser keeps the site it matched, song after song in a background tab. No reset on Stopped:
+            // browsers report Stopped for an instant between songs.
             let titles = p.titles;
             if (p.browser) {
-                const sticky = stickyTitles(p.siteMemo, entries, p.busName, p.identity,
-                    `${p.track.title}\n${p.track.artist}`, p.titles);
+                const sticky = stickyTitles(p.siteMemo, entries, p.busName, p.identity, p.titles);
                 p.siteMemo = sticky.memo;
                 titles = sticky.titles;
             }
-            const rank = playerRank(entries, p.busName, p.identity, titles);
+            let rank = playerRank(entries, p.busName, p.identity, titles);
+            // Site never seen (tab stayed in the background): music with an album still gets lyrics.
+            if (rank === null && p.browser && !p.siteMemo)
+                rank = guessSiteRank(entries, p.track.album);
             if (rank === null || !p.ready || p.status === 'Stopped' || !p.track.title)
                 continue;
             // Playing beats list position (earlier = higher) beats staying on the current player.
