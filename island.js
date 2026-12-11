@@ -247,7 +247,9 @@ export const Island = GObject.registerClass({
 
         const h = this._pillHeight;
         const [, natural] = this._line.get_preferred_width(-1);
-        const w = Math.round(Math.min(max, Math.max(160, natural + h + 44)));
+        // Padding, spacing and bars come from CSS, which St scales; this allowance must scale with them.
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const w = Math.round(Math.min(max, Math.max(160, natural + h + 44 * scale)));
         if (Math.abs(w - this.width) < 4 && this.height === h)
             return;
         if (animate)
