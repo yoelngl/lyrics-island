@@ -2,14 +2,13 @@
 
 A small native app for Windows, macOS and Linux that shows time-synced lyrics for whatever is playing. It ports the GNOME Shell extension in the repository root to a floating window:
 
-- **Island:** a pill showing the current line, configurable in maximum width and font size. Click it to expand: album art, title, artist, the previous, current and next lines, a progress bar, previous/play/next buttons, a gear that opens Settings, and the lyrics source. The card grows away from the nearest screen edge: to the right when the pill is in the left third of the screen, to the left in the right third, and both ways in the middle (upward near the bottom). Click or drag the progress bar to seek, or click the previous or next lyric line to jump to it. While expanded, `Tab` moves focus, `Enter` or `Space` activates the focused control, `Left` and `Right` seek backward or forward, and `Escape` collapses the card. Clicking elsewhere also collapses it.
-- **Right-click menu:** right-click the pill for Hide lyrics, Lock position, Desktop lyrics, Click-through, Karaoke highlight, Settings… and Quit. Show the island again from the tray menu, Settings or the hotkey.
-- **Desktop lyrics:** a large transparent overlay with the current line, off by default.
-- **Themes:** light, dark or system-following (`system`, `dark`, `light`) for the island and settings window.
+- **Island:** a pill showing the current line, configurable in maximum width and font size. Click it to expand: album art, title, artist, the previous, current and next lines, a progress bar, previous/play/next buttons, and the lyrics source. The card grows away from the nearest screen edge: to the right when the pill is in the left third of the screen, to the left in the right third, and both ways in the middle (upward near the bottom). Click or drag the progress bar to seek, or click the previous or next lyric line to jump to it. While expanded, `Tab` moves focus, `Enter` or `Space` activates the focused control, `Left` and `Right` seek backward or forward, and `Escape` collapses the card. Clicking elsewhere also collapses it.
+- **Right-click menu:** right-click the pill for Hide lyrics, Lock position, Click-through, Karaoke highlight, Settings… and Quit. Show the island again from the tray menu, Settings or the hotkey.
+- **Liquid glass look:** the island, its menu and the Settings window are frosted-glass panels in blues and whites, tinted by the album art, in light, dark or system-following themes (`system`, `dark`, `light`).
 - **Karaoke highlight:** words light up as they are sung when the lyrics have word timings.
 - **Lyrics:** a local `.lrc` file if there is one, otherwise lrc.red, Better Lyrics, LRCLIB, KuGou, Netease and QQ Music, in that order. Only synced lyrics are used. Online results are cached in the user cache folder under `lyrics-island/desktop/`.
 
-Both overlay windows can be dragged; their positions are saved. **Lock position** (right-click menu or tray) stops the island from being dragged. In click-through mode the overlays ignore the mouse, so use the tray menu, a hotkey, or the app's dock entry to turn it off again: on Linux, **Settings** in the app icon's right-click menu (dock or app grid); on Windows, the **Settings** task in the jump list (right-click the app pinned to the taskbar or Start); on macOS, a Dock icon appears while the island is hidden or click-through is on, and its menu has **Settings…**.
+The island can be dragged; its position is saved. **Lock position** (right-click menu or tray) stops it from being dragged. In click-through mode the island ignores the mouse, so use the tray menu, a hotkey, or the app's dock entry to turn it off again: on Linux, **Settings** in the app icon's right-click menu (dock or app grid); on Windows, the **Settings** task in the jump list (right-click the app pinned to the taskbar or Start); on macOS, a Dock icon appears while the island is hidden or click-through is on, and its menu has **Settings…**.
 
 ## Install
 
@@ -75,15 +74,13 @@ The file is created with defaults on first start, and **Open config file** in th
 |---|---|---|
 | `ui.island_visible` | `true` | Show the island |
 | `ui.island_locked` | `false` | The island can't be dragged |
-| `ui.desktop_visible` | `false` | Show the desktop lyrics overlay |
-| `ui.click_through` | `false` | Both overlays ignore the mouse |
+| `ui.click_through` | `false` | The island ignores the mouse |
 | `ui.theme` | `"system"` | Colour theme for the island and settings window: `"system"`, `"dark"` or `"light"` |
 | `ui.island_max_width` | `850` | Maximum width of the collapsed island in logical pixels (200 to 1400) |
 | `ui.island_font_pt` | `11` | Font size of the collapsed island lyric line in points (8 to 18) |
-| `ui.desktop_font_px` | `34` | Font size of the desktop lyrics in pixels (16 to 96) |
 | `ui.offset_ms` | `0` | Added to the playback position in ms (−30000 to 30000). Positive values show lines earlier |
 | `ui.karaoke` | `true` | Word-by-word highlight |
-| `ui.island_pos`, `ui.desktop_pos` | `null` | Window position as `[x, y]` in physical pixels; `null` = island top centre, desktop lyrics bottom centre |
+| `ui.island_pos` | `null` | Island position as `[x, y]` in physical pixels; `null` = top centre |
 | `preferred_player` | `null` | Pinned player ID (MPRIS bus name, GSMTC app ID or macOS bundle ID); `null` picks automatically |
 | `lrc_dirs` | `[]` | Folders searched for `.lrc` files (see below) |
 | `hotkeys.*` | see below | Key combinations; an empty string disables one |
@@ -97,7 +94,6 @@ For a local audio file the app first looks for an `.lrc` file with the same name
 | Key | Default | Action |
 |---|---|---|
 | `toggle_island` | `Ctrl+Alt+L` | Show or hide the island |
-| `toggle_desktop` | `Ctrl+Alt+D` | Show or hide desktop lyrics |
 | `toggle_click_through` | `Ctrl+Alt+T` | Toggle click-through |
 | `play_pause` | `Ctrl+Alt+P` | Play or pause |
 | `offset_earlier` | `Ctrl+Alt+Left` | Show lines 250 ms earlier (offset +250 ms) |
@@ -108,7 +104,7 @@ Shortcuts can be recorded interactively in **Settings...** or edited in `config.
 
 ## Tray
 
-The tray (menu bar on macOS) icon menu has: Settings..., Show island, Desktop lyrics, Click-through, Karaoke highlight, Theme (System, Dark, Light), Player (automatic selection or a specific active player), Lyrics offset (earlier, later, Reset, and the current value), Reset window positions, Launch at login, Open config file and Quit.
+The tray (menu bar on macOS) icon menu has: Settings..., Show island, Click-through, Karaoke highlight, Theme (System, Dark, Light), Player (automatic selection or a specific active player), Lyrics offset (earlier, later, Reset, and the current value), Reset window positions, Launch at login, Open config file and Quit.
 
 ## Platform notes
 

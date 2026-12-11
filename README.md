@@ -14,13 +14,13 @@
 <h2 align="center">Synced lyrics in a Dynamic Island.</h2>
 
 <p align="center">
-  A pill that follows whatever you're playing and lights up every word as it's sung. Live in the GNOME top bar, or float it anywhere on Linux, Windows and macOS.
+  A frosted-glass pill that follows whatever you're playing and lights up every word as it's sung. Live in the GNOME top bar, or float it anywhere on Linux, Windows and macOS.
 </p>
 
 <h3 align="center"><a href="https://github.com/yoelngl/lyrics-island/releases/latest">Download the desktop app</a> &nbsp;·&nbsp; <a href="#linux-gnome-shell-extension">Install the GNOME extension →</a></h3>
 
 <p align="center">
-  <img src="docs/media/desktop-app-demo.gif" alt="Desktop app: expanding the island, seeking, skipping a track, switching theme in Settings, turning on desktop lyrics and dragging the island" width="760" />
+  <img src="docs/media/desktop-app-demo.gif" alt="Desktop app in liquid glass: expanding the island, seeking, skipping a track, switching the Settings window between light and dark, and dragging the island" width="640" />
   <br /><sub><a href="docs/media/desktop-app-demo.mp4">Full-quality video</a></sub>
 </p>
 
@@ -47,13 +47,13 @@ Lyrics with word timing light up as they're sung; line-synced lyrics follow line
 
 ### Drag It Anywhere
 
-The island and the desktop-lyrics overlay go wherever you drop them, and remember the spot. Lock the position from the right-click menu once it's where you want it.
+The island goes wherever you drop it, and remembers the spot. Lock the position from the right-click menu once it's where you want it.
 
 [Full-quality video](docs/media/drag-demo.mp4)
 
 </td>
 <td width="50%">
-  <img src="docs/media/drag-demo.gif" alt="Dragging the island around the screen and moving the desktop lyrics overlay up and back down" width="100%" />
+  <img src="docs/media/drag-demo.gif" alt="Dragging the island to different spots on the screen" width="100%" />
 </td>
 </tr>
 <tr>
@@ -79,19 +79,7 @@ Album art, the previous, current and next lines, a progress bar you can click or
 
 </td>
 <td width="50%">
-  <img src="docs/media/app-expanded.png" alt="Expanded island with album art, three lyric lines, seek bar, controls and the settings gear" width="100%" />
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Desktop Lyrics
-
-A large transparent overlay with the current and next line, for when the island is too small to read from across the room.
-
-</td>
-<td width="50%">
-  <img src="docs/media/app-desktop-lyrics.png" alt="The island at the top and the large desktop-lyrics overlay at the bottom of the screen" width="100%" />
+  <img src="docs/media/app-expanded.png" alt="Expanded island with album art, three lyric lines, seek bar and controls" width="100%" />
 </td>
 </tr>
 <tr>
@@ -114,7 +102,7 @@ Theme (system, dark or light), sizes, lyric offset, player, local `.lrc` folders
 
 ### Tray and Right-Click Menus
 
-Toggle the island, desktop lyrics, click-through and karaoke, pick a theme or player, and nudge the lyric offset from the tray or the island itself.
+Toggle the island, click-through and karaoke, pick a theme or player, and nudge the lyric offset from the tray or the island itself.
 
 </td>
 <td width="50%">
@@ -140,10 +128,10 @@ The extension has its own preferences window: theme, karaoke, width, font size, 
 
 **Also in the box:**
 
-- **[Global hotkeys](#desktop-app-usage)**: show or hide the island and desktop lyrics, play/pause, and shift the lyric timing without touching the mouse.
+- **[Global hotkeys](#desktop-app-usage)**: show or hide the island, play/pause, and shift the lyric timing without touching the mouse.
 - **[Local `.lrc` files](desktop/README.md#local-lyrics)**: point it at your lyrics folders; Enhanced LRC word tags get karaoke too.
 - **[Browser tabs](#players)**: YouTube Music, SoundCloud, Spotify and Apple Music in a browser are recognised by window title, even in a background tab.
-- **Click-through**: overlays ignore the mouse so they never get in the way.
+- **Click-through**: the island ignores the mouse so it never gets in the way.
 - **[Automatic updates](desktop/README.md#updates)**: the Windows installer keeps itself up to date; elsewhere the tray tells you when a new release is out.
 - **Launch at login**, **single instance**, and a **lyrics cache** so repeat plays load instantly.
 
@@ -377,12 +365,11 @@ The app is `target/release/lyrics-island` (`lyrics-island.exe` on Windows).
 
 ## Desktop app usage
 
-Click the island to expand it: album art, previous/current/next lines, a seekable progress bar and playback buttons. Right-click it for Hide lyrics, Lock position, Desktop lyrics, Click-through, Karaoke highlight, Settings and Quit. Default hotkeys:
+Click the island to expand it: album art, previous/current/next lines, a seekable progress bar and playback buttons. Right-click it for Hide lyrics, Lock position, Click-through, Karaoke highlight, Settings and Quit. Default hotkeys:
 
 | Hotkey | Action |
 |---|---|
 | `Ctrl+Alt+L` | Show or hide the island |
-| `Ctrl+Alt+D` | Show or hide desktop lyrics |
 | `Ctrl+Alt+T` | Toggle click-through |
 | `Ctrl+Alt+P` | Play or pause |
 | `Ctrl+Alt+Left` / `Right` | Lyrics 250 ms earlier / later |
@@ -436,7 +423,6 @@ Built-in entries can be switched off but not removed. In the preferences window,
 - **No island (Linux):** check that the player exposes MPRIS (`busctl --user list | grep org.mpris.MediaPlayer2`). For the extension, also check that it is in the players list.
 - **No island (Windows):** check that the player appears in the media flyout next to the volume control.
 - **Lyrics early or late:** adjust the lyrics offset (extension preferences, or the desktop app's hotkeys / tray menu).
-- **`Ctrl+Alt+D` hides all windows instead of toggling desktop lyrics (Ubuntu):** Ubuntu's GNOME binds it to *Hide all normal windows*. Record another shortcut in the desktop app's Settings, or remove that binding with `gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>d']"`.
 - **Only title and artist:** no source has synced lyrics for that track.
 - **Extension errors:** `journalctl --user -b -o cat | grep lyrics-island`
 - **Desktop app errors:** start `lyrics-island` from a terminal (Linux, or `/Applications/Lyrics\ Island.app/Contents/MacOS/lyrics-island` on macOS); errors go to the terminal. The Windows build has no console.
