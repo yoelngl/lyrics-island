@@ -20,7 +20,7 @@
 <h3 align="center"><a href="https://github.com/yoelngl/lyrics-island/releases/latest">Download the desktop app</a> &nbsp;·&nbsp; <a href="#linux-gnome-shell-extension">Install the GNOME extension →</a></h3>
 
 <p align="center">
-  <img src="docs/media/desktop-app-demo.gif" alt="Desktop app: expanding the island, seeking, skipping a track, switching theme in Settings, turning on desktop lyrics and dragging the island" width="960" />
+  <img src="docs/media/desktop-app-demo.gif" alt="Desktop app: expanding the island, seeking, skipping a track, switching theme in Settings, turning on desktop lyrics and dragging the island" width="760" />
   <br /><sub><a href="docs/media/desktop-app-demo.mp4">Full-quality video</a></sub>
 </p>
 
