@@ -39,11 +39,12 @@ pub(super) fn run(
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     let mut manager: Option<Manager> = None;
     let mut art: ArtCache = None;
+    let mut sticky = players::StickySites::default();
     loop {
         if manager.is_none() {
             manager = Manager::RequestAsync().and_then(|op| op.join()).ok();
         }
-        let (session, choices) = pick_session(manager.as_ref(), preferred.as_deref(), &allow);
+        let (session, choices) = pick_session(manager.as_ref(), preferred.as_deref(), &allow, &mut sticky);
         emit.push_players(choices);
         emit.push(session.as_ref().and_then(|s| sample(s, &mut art).ok().flatten()));
         match wait(&rx, POLL) {
@@ -80,17 +81,20 @@ pub(super) fn run(
 }
 
 /// The pinned session, else the followed session earliest in `allow`, the system's current session winning ties.
-/// Browser sessions carry no page title here, so websites are never matched on Windows.
+/// Browser sessions carry no page title here, so a browser playing a track with an album is taken as the first
+/// enabled music site (`StickySites`), as on Linux when the site's tab was never in front.
 fn pick_session(
     manager: Option<&Manager>,
     preferred: Option<&str>,
     allow: &[PlayerEntry],
+    sticky: &mut players::StickySites,
 ) -> (Option<Session>, Vec<PlayerChoice>) {
     let Some(m) = manager else { return (None, Vec::new()) };
     let current = m.GetCurrentSession().and_then(|s| s.SourceAppUserModelId()).map(|h| h.to_string()).ok();
     let mut choices = Vec::new();
     let mut pinned = None;
     let mut best: Option<(usize, Session)> = None;
+    let mut live = Vec::new();
     if let Ok(list) = m.GetSessions() {
         for i in 0..list.Size().unwrap_or(0) {
             let Ok(s) = list.GetAt(i) else { continue };
@@ -99,7 +103,13 @@ fn pick_session(
                 continue;
             }
             let name = pretty_app_id(&id);
-            let rank = players::rank(allow, &Seen { id: &id, name: &name, titles: &[] });
+            let seen = Seen { id: &id, name: &name, titles: &[] };
+            let rank = if players::browser_token(&id, &name).is_some() {
+                sticky.rank(allow, &seen, &album(&s))
+            } else {
+                players::rank(allow, &seen)
+            };
+            live.push(id.clone());
             if preferred == Some(id.as_str()) {
                 pinned = Some(s);
             } else if let Some(rank) = rank {
@@ -113,8 +123,19 @@ fn pick_session(
             }
         }
     }
+    sticky.retain(|id| live.iter().any(|x| x == id));
     choices.sort_by(|a, b| a.name.cmp(&b.name));
     (pinned.or(best.map(|(_, s)| s)), choices)
+}
+
+/// The session's album, or empty when it has none or can't be read.
+fn album(session: &Session) -> String {
+    session
+        .TryGetMediaPropertiesAsync()
+        .and_then(|op| op.join())
+        .and_then(|p| p.AlbumTitle())
+        .map(|h| h.to_string())
+        .unwrap_or_default()
 }
 
 fn pretty_app_id(id: &str) -> String {

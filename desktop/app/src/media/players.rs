@@ -1,7 +1,7 @@
 //! The Players list: which apps and websites lyrics follow, and how a running player is matched to an entry.
 //! Must stay in step with the GNOME extension's copy in mpris.js.
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 use std::collections::HashMap;
 
 use crate::model::PlayerEntry;
@@ -100,15 +100,16 @@ pub fn entry_match(entry: &PlayerEntry, p: &Seen) -> Option<Why> {
 
 /// Remembers which entry a browser player matched, until another listed site is seen or it leaves the bus. The
 /// site is only visible while its tab is the active one, so a playlist in a background tab keeps its match from
-/// song to song. No reset on Stopped: browsers report it for an instant between songs. Only Linux sees titles.
-#[cfg(any(target_os = "linux", test))]
+/// song to song. No reset on Stopped: browsers report it for an instant between songs. Only Linux sees titles;
+/// on Windows (GSMTC has no page title) the album fallback below is what follows a browser.
+#[cfg(any(target_os = "linux", windows, test))]
 #[derive(Default)]
 pub struct StickySites {
     /// Player id -> normalized entry name.
     seen: HashMap<String, String>,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 impl StickySites {
     /// `rank`, but a browser player whose site can't be seen keeps the entry it last matched. Never seen (its tab
     /// stayed in the background): a track with an album is music from a site, so it gets the first enabled music
@@ -193,6 +194,21 @@ mod tests {
         let dz = ["Flowers - Deezer".to_owned()];
         assert_eq!(rank(&custom, &seen(chrome, "Chromium", &dz)), Some(0));
         assert_eq!(entry_match(&custom[0], &seen("org.mpris.MediaPlayer2.deezer", "Deezer", &[])), Some(Why::App("deezer".into())));
+    }
+
+    #[test]
+    fn windows_browser_sessions_follow_music_by_album() {
+        // GSMTC app ids, which carry no page title.
+        let list = default_entries();
+        assert_eq!(rank(&list, &seen("Chrome", "Chrome", &[])), None, "a bare rank can't see the site");
+        let mut sticky = StickySites::default();
+        assert_eq!(sticky.rank(&list, &seen("Chrome", "Chrome", &[]), "Divide"), Some(0), "Chrome playing music");
+        assert_eq!(sticky.rank(&list, &seen("MSEdge", "MSEdge", &[]), "Divide"), Some(0), "Edge playing music");
+        let mut fresh = StickySites::default();
+        assert_eq!(fresh.rank(&list, &seen("Chrome", "Chrome", &[]), ""), None, "a video with no album stays unfollowed");
+        assert_eq!(rank(&list, &seen("Spotify.exe", "Spotify", &[])), Some(2), "apps still match by id");
+        assert_eq!(rank(&list, &seen("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0", &[])), Some(2));
+        assert_eq!(rank(&list, &seen("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", "AppleInc.AppleMusicWin_nzyj5cx40ttqa", &[])), Some(5));
     }
 
     #[test]
