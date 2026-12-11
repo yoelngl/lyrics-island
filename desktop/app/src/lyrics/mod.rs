@@ -109,16 +109,19 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
     lyrics
 }
 
+/// HTTPS agent with the app's TLS and user agent; `timeout` bounds a whole request.
+pub fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
+        .user_agent("lyrics-island-desktop/0.1")
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
+}
+
 /// Blocking GET through the shared agent; the body only for status 200.
 pub fn http_get(url: &str, headers: &[(&str, &str)]) -> Option<Vec<u8>> {
-    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-        ureq::Agent::config_builder()
-            .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
-            .user_agent("lyrics-island-desktop/0.1")
-            .timeout_global(Some(Duration::from_secs(15)))
-            .build()
-            .into()
-    });
+    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| agent(Duration::from_secs(15)));
     let mut req = AGENT.get(url);
     for &(k, v) in headers {
         req = req.header(k, v);

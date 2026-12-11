@@ -21,7 +21,7 @@ Download the build for your system from the [latest GitHub release](https://gith
 | Fedora, openSUSE, RHEL | `lyrics-island-<version>-1.x86_64.rpm` (`sudo dnf install ./lyrics-island-*.rpm`) |
 | Arch, Manjaro, EndeavourOS | `lyrics-island-<version>-1-x86_64.pkg.tar.zst` (`sudo pacman -U lyrics-island-*.pkg.tar.zst`) |
 | Any other Linux | `Lyrics_Island-<version>-x86_64.AppImage` (`chmod +x` and run), `lyrics-island-linux-x86_64.tar.gz` or the standalone `lyrics-island` binary |
-| Windows | `lyrics-island-<version>-windows-x86_64.exe` |
+| Windows | `lyrics-island-<version>-windows-x86_64-setup.exe`: per-user installer with a Start menu entry and an uninstaller in Settings → Apps. Or the portable `lyrics-island-<version>-windows-x86_64.exe`. |
 | macOS (Apple silicon) | `Lyrics-Island-<version>-macos-arm64.dmg`: open it and drag **Lyrics Island** to Applications. The app is not notarized: right-click it and choose **Open** the first time. |
 
 Linux packages need OpenSSL 3 and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
@@ -45,6 +45,15 @@ cargo build --release
 ```
 
 On macOS, `target/release/libmr_helper.dylib` must sit in `Lyrics Island.app/Contents/Frameworks/`; see `.github/workflows/desktop.yml` for the full bundle layout.
+
+The Windows installer is built from `packaging/lyrics-island.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php) 6: `ISCC /DAppVersion=<version> packaging\lyrics-island.iss` after `cargo build --release`.
+
+## Updates
+
+At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version:
+
+- **Windows, installed with Setup:** the new Setup is downloaded to `%LOCALAPPDATA%\lyrics-island\update\` and run silently the next time the app starts. Setup closes the app, replaces it and starts the new version.
+- **Everywhere else** (portable `.exe`, Linux packages, AppImage, macOS): the tray menu gets **Update available: \<version\>…**, which opens the release page.
 
 ## Settings and config
 

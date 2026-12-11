@@ -9,6 +9,8 @@ use crate::{Action, AppEvent};
 
 pub struct Tray {
     _icon: TrayIcon,
+    menu: Menu,
+    update_shown: bool,
     island: CheckMenuItem,
     lock: CheckMenuItem,
     desktop: CheckMenuItem,
@@ -48,6 +50,7 @@ fn action(id: &str) -> Option<Action> {
         "reset-positions" => Action::ResetPositions,
         "autostart" => Action::ToggleAutostart,
         "open-config" => Action::OpenConfig,
+        "update" => Action::OpenUpdatePage,
         "quit" => Action::Quit,
         _ => return None,
     })
@@ -137,7 +140,7 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_icon(Icon::from_rgba(icon_rgba(ICON_SIZE), ICON_SIZE as u32, ICON_SIZE as u32).expect("valid icon"))
             .with_tooltip("Lyrics Island")
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .build()
             .map_err(|e| eprintln!("lyrics-island: tray icon unavailable: {e}"))
             .ok()?;
@@ -152,6 +155,8 @@ impl Tray {
 
         Some(Tray {
             _icon: icon,
+            menu,
+            update_shown: false,
             island,
             lock,
             desktop,
@@ -166,6 +171,16 @@ impl Tray {
             offset,
             autostart: autostart_item,
         })
+    }
+
+    /// Puts "Update available" at the top of the menu, once.
+    pub fn set_update(&mut self, version: &str) {
+        if self.update_shown {
+            return;
+        }
+        let item = MenuItem::with_id("update", format!("Update available: {version}\u{2026}"), true, None);
+        self.update_shown =
+            self.menu.insert(&item, 0).is_ok() && self.menu.insert(&PredefinedMenuItem::separator(), 1).is_ok();
     }
 
     /// Native menus may have toggled a check on click already; always mirror the config.

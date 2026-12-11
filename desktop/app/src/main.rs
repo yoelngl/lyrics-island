@@ -12,6 +12,7 @@ mod media;
 mod model;
 mod tray;
 mod ui;
+mod update;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +45,7 @@ pub enum Action {
     ResetPositions,
     ToggleAutostart,
     OpenConfig,
+    OpenUpdatePage,
     Quit,
 }
 
@@ -54,6 +56,7 @@ pub enum AppEvent {
     Art(u64, Option<Arc<Rgba>>),
     Action(Action),
     ConfigFileChanged,
+    UpdateAvailable(update::Update),
 }
 
 const SAVE_DEBOUNCE: Duration = Duration::from_secs(1);
@@ -76,6 +79,8 @@ struct App {
     /// Decoded art by URL; cleared on every new song.
     art_cache: HashMap<String, Arc<Rgba>>,
     save_at: Option<Instant>,
+    /// Release page of a newer version, once the update check found one.
+    update_page: Option<String>,
 }
 
 fn same_song(a: &Track, b: &Track) -> bool {
@@ -190,6 +195,12 @@ impl App {
                 return;
             }
             Action::OpenConfig => return open_config(),
+            Action::OpenUpdatePage => {
+                if let Some(url) = &self.update_page {
+                    open_url(url);
+                }
+                return;
+            }
             Action::Quit => return event_loop.exit(),
         }
         self.sync_all_and_save();
@@ -371,6 +382,18 @@ fn open_config() {
     }
 }
 
+fn open_url(url: &str) {
+    #[cfg(target_os = "linux")]
+    let res = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let res = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(windows)]
+    let res = std::process::Command::new("explorer.exe").arg(url).spawn();
+    if let Err(e) = res {
+        eprintln!("lyrics-island: can't open {url}: {e}");
+    }
+}
+
 impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.ui.is_some() {
@@ -402,6 +425,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = proxy.send_event(AppEvent::Media(e));
             }),
         ));
+        update::spawn(self.proxy.clone());
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
@@ -431,6 +455,12 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Lyrics(..) | AppEvent::Art(..) => {}
             AppEvent::Action(a) => self.on_action(event_loop, a),
             AppEvent::ConfigFileChanged => self.on_config_file_changed(),
+            AppEvent::UpdateAvailable(u) => {
+                if let Some(t) = self.tray.as_mut() {
+                    t.set_update(&u.version);
+                }
+                self.update_page = Some(u.page);
+            }
         }
     }
 
@@ -468,6 +498,11 @@ fn main() {
     let Some(mut instance_guard) = instance::InstanceGuard::try_lock(open_settings_on_start) else {
         return;
     };
+    // Before any window: Setup replaces the exe and relaunches the new version itself.
+    #[cfg(windows)]
+    if update::apply_pending() {
+        return;
+    }
 
     #[allow(unused_mut)]
     let mut builder = EventLoop::<AppEvent>::with_user_event();
@@ -517,6 +552,7 @@ fn main() {
         art_gen: 0,
         art_cache: HashMap::new(),
         save_at: None,
+        update_page: None,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("lyrics-island: {e}");

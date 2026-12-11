@@ -81,7 +81,31 @@ jobs:
 
       - name: Package Windows
         if: runner.os == 'Windows'
-        run: mkdir dist && cp target/release/lyrics-island.exe "dist/lyrics-island-$VERSION-windows-x86_64.exe"
+        run: |
+          mkdir dist && cp target/release/lyrics-island.exe "dist/lyrics-island-$VERSION-windows-x86_64.exe"
+          choco install innosetup -y --no-progress
+          # MSYS would rewrite /D and /O as paths.
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$VERSION" "/O$(cygpath -w "$PWD/dist")" packaging/lyrics-island.iss
+
+      - name: Test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item dist/*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Lyrics Island"
+          if (-not (Test-Path "$app\lyrics-island.exe")) { throw 'lyrics-island.exe not installed' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Lyrics Island.lnk")) { throw 'Start menu shortcut missing' }
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+            Get-ItemProperty | Where-Object DisplayName -eq 'Lyrics Island'
+          if (-not $entry) { throw 'no Settings > Apps entry' }
+          "Installed $($entry.DisplayVersion) to $app"
+          # The uninstaller hands off to a temp copy and returns at once, so poll for the result.
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path "$app\lyrics-island.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$app\lyrics-island.exe") { throw 'uninstall left lyrics-island.exe' }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Lyrics Island.lnk") { throw 'uninstall left the shortcut' }
+          'Uninstalled'
 
       - name: Package macOS
         if: runner.os == 'macOS'

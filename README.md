@@ -144,6 +144,7 @@ The extension has its own preferences window: theme, karaoke, width, font size, 
 - **[Local `.lrc` files](desktop/README.md#local-lyrics)**: point it at your lyrics folders; Enhanced LRC word tags get karaoke too.
 - **[Browser tabs](#players)**: YouTube Music, SoundCloud, Spotify and Apple Music in a browser are recognised by window title, even in a background tab.
 - **Click-through**: overlays ignore the mouse so they never get in the way.
+- **[Automatic updates](desktop/README.md#updates)**: the Windows installer keeps itself up to date; elsewhere the tray tells you when a new release is out.
 - **Launch at login**, **single instance**, and a **lyrics cache** so repeat plays load instantly.
 
 Captured on Ubuntu 24.04 (GNOME Shell 46, X11) with a demo player; lyrics come from the live sources.
@@ -212,17 +213,21 @@ On GNOME, pick one of the two; running both shows two islands.
 
 ### Windows
 
-Windows 10 or 11, 64-bit.
+Windows 10 or 11, 64-bit. No administrator rights needed.
 
-1. Download `lyrics-island-<version>-windows-x86_64.exe`.
-2. Move it to a permanent folder, for example `%LOCALAPPDATA%\Programs\Lyrics Island\`. **Launch at login** remembers the file's location, so move it before turning that on.
-3. Double-click it. The build is not signed, so SmartScreen may say *Windows protected your PC*: click **More info**, then **Run anyway**.
+1. Download `lyrics-island-<version>-windows-x86_64-setup.exe` (the installer is in releases after v0.1.0; v0.1.0 has only the portable `.exe` below).
+2. Run it. The build is not signed, so SmartScreen may say *Windows protected your PC*: click **More info**, then **Run anyway**.
+3. Click through Setup. It installs to `%LOCALAPPDATA%\Programs\Lyrics Island\`, adds **Lyrics Island** to the Start menu (so you can find it by typing "Lyrics" in the taskbar search), and starts the app.
 4. The island appears at the top centre of the screen, and an icon appears in the system tray (it may be hidden behind the `^` arrow).
-5. Optional: right-click the tray icon, choose **Launch at login**. Right-click the `.exe` and choose **Pin to Start** or **Pin to taskbar** for a shortcut.
+5. Optional: right-click the tray icon and choose **Launch at login**, or right-click **Lyrics Island** in Start and choose **Pin to taskbar**.
 
 Any player that shows up in the Windows volume / media flyout works (Spotify, browsers, Apple Music, Pear Desktop and so on).
 
-**Uninstall:** turn off **Launch at login** in the tray menu, choose **Quit**, delete the `.exe`, and optionally delete `%APPDATA%\lyrics-island\` (settings) and `%LOCALAPPDATA%\lyrics-island\` (lyrics cache).
+**Updates:** the installed app checks GitHub for a new release when it starts and once a day. When there is one, it downloads the new Setup in the background and installs it silently the next time the app starts, then reopens itself.
+
+**Uninstall:** **Settings → Apps → Installed apps → Lyrics Island → Uninstall**. This also removes the Start menu entry and **Launch at login**. Settings (`%APPDATA%\lyrics-island\`) and the lyrics cache (`%LOCALAPPDATA%\lyrics-island\`) are kept; delete them by hand if you like.
+
+**Portable instead:** `lyrics-island-<version>-windows-x86_64.exe` runs without installing. Keep it in a permanent folder before turning on **Launch at login**, which remembers its location. The portable copy doesn't update itself; the tray shows **Update available** with a link to the release instead.
 
 ### macOS
 
