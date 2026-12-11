@@ -2,7 +2,7 @@
 name = "mr-helper"
 version = "0.1.0"
 edition = "2021"
-license = "GPL-2.0-or-later"
+license = "MIT"
 description = "MediaRemote bridge loaded into /usr/bin/perl, which keeps MediaRemote access on macOS 15.4+"
 
 [lib]
