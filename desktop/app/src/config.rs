@@ -66,7 +66,6 @@ fn players_compat<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PlayerEntry>, D
 #[serde(default)]
 pub struct Hotkeys {
     pub toggle_island: String,
-    pub toggle_desktop: String,
     pub toggle_click_through: String,
     pub play_pause: String,
     pub offset_earlier: String,
@@ -78,7 +77,6 @@ impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             toggle_island: "Ctrl+Alt+L".into(),
-            toggle_desktop: "Ctrl+Alt+D".into(),
             toggle_click_through: "Ctrl+Alt+T".into(),
             play_pause: "Ctrl+Alt+P".into(),
             offset_earlier: "Ctrl+Alt+Left".into(),
@@ -89,10 +87,9 @@ impl Default for Hotkeys {
 }
 
 impl Hotkeys {
-    pub fn bindings(&self) -> [(&str, Action); 7] {
+    pub fn bindings(&self) -> [(&str, Action); 6] {
         [
             (self.toggle_island.as_str(), Action::ToggleIsland),
-            (self.toggle_desktop.as_str(), Action::ToggleDesktop),
             (self.toggle_click_through.as_str(), Action::ToggleClickThrough),
             (self.play_pause.as_str(), Action::PlayPause),
             // offset_ms is added to the position, so a positive offset shows lines earlier.
@@ -105,12 +102,11 @@ impl Hotkeys {
     pub fn field_mut(&mut self, index: usize) -> Option<&mut String> {
         Some(match index {
             0 => &mut self.toggle_island,
-            1 => &mut self.toggle_desktop,
-            2 => &mut self.toggle_click_through,
-            3 => &mut self.play_pause,
-            4 => &mut self.offset_earlier,
-            5 => &mut self.offset_later,
-            6 => &mut self.offset_reset,
+            1 => &mut self.toggle_click_through,
+            2 => &mut self.play_pause,
+            3 => &mut self.offset_earlier,
+            4 => &mut self.offset_later,
+            5 => &mut self.offset_reset,
             _ => return None,
         })
     }

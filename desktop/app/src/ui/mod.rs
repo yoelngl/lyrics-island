@@ -1,6 +1,5 @@
-//! The island, desktop-lyrics and settings windows: state, animation, input and per-OS presentation.
+//! The island and settings windows: state, animation, input and per-OS presentation.
 
-mod desktop;
 mod island;
 #[cfg(target_os = "macos")]
 #[path = "present_macos.rs"]
@@ -29,7 +28,6 @@ use crate::config::Config;
 use crate::model::{
     self, Command, Line, Lyrics, PlayerChoice, PlayerState, Status, Theme, UiAction, UiConfig, WindowKind,
 };
-use desktop::Desktop;
 use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MENU, PILL_MIN_W};
 use settings::Settings;
 use text::Text;
@@ -50,10 +48,8 @@ pub struct Ui {
     primary: Mon,
     text: Text,
     isl_s: Surface,
-    desk_s: Surface,
     set_s: Option<Surface>,
     isl: Island,
-    desk: Desktop,
     settings: Settings,
     bars: Bars,
     /// Stationary compact-pill horizontal center and top edge in physical screen px.
@@ -89,9 +85,6 @@ impl Ui {
         let (isl_size, isl_pos, canvas_cx, expand_up, align) =
             island_canvas_geometry(pill_anchor, cfg, &primary, &mons, primary.scale);
         let mut isl_s = Surface::new(event_loop, "Lyrics Island", isl_size, isl_pos, true, now);
-        let (dsize, dpos) = desk_geometry(&primary, cfg, primary.scale);
-        let mut desk_s = Surface::new(event_loop, "Lyrics Island Desktop Lyrics", dsize, dpos, true, now);
-        desk_s.set_input_rect(None, primary.scale as f32, cfg.click_through);
 
         let mut isl = Island::new(now);
         isl.align = align;
@@ -108,10 +101,8 @@ impl Ui {
             primary,
             text: Text::new(),
             isl_s,
-            desk_s,
             set_s: None,
             isl,
-            desk: Desktop::new(),
             settings,
             bars: Bars::new(now),
             pill_anchor,
@@ -197,8 +188,6 @@ impl Ui {
         let now = Instant::now();
         let old = std::mem::replace(&mut self.cfg, cfg.clone());
         if old.click_through != cfg.click_through {
-            let dscale = self.desk_s.window.scale_factor() as f32;
-            self.desk_s.set_input_rect(None, dscale, cfg.click_through);
             self.sync_island_input_rect(now);
             if cfg.click_through {
                 self.collapse(now);
@@ -212,12 +201,8 @@ impl Ui {
             self.place_island_canvas(now);
             self.fit_pill(now, old.island_pos == cfg.island_pos);
         }
-        if old.desktop_pos != cfg.desktop_pos || old.desktop_font_px != cfg.desktop_font_px {
-            self.place_desktop();
-        }
         self.line_key = None;
         self.isl_s.redraw();
-        self.desk_s.redraw();
         if let Some(s) = self.set_s.as_mut() {
             s.redraw();
         }
@@ -242,7 +227,6 @@ impl Ui {
         }
         self.player = state;
         self.isl_s.redraw();
-        self.desk_s.redraw();
         if let Some(s) = self.set_s.as_mut() {
             s.redraw();
         }
@@ -253,7 +237,6 @@ impl Ui {
         self.lyrics = lyrics;
         self.line_key = None;
         self.isl_s.redraw();
-        self.desk_s.redraw();
     }
 
     pub fn set_art(&mut self, art: Option<Arc<model::Rgba>>) {
@@ -269,18 +252,12 @@ impl Ui {
         let mut out = Vec::new();
         let kind = if id == self.isl_s.window.id() {
             WindowKind::Island
-        } else if id == self.desk_s.window.id() {
-            WindowKind::Desktop
         } else if self.set_s.as_ref().is_some_and(|s| s.window.id() == id) {
-            WindowKind::Settings
+            return self.settings_window_event(event);
         } else {
             return out;
         };
-        if kind == WindowKind::Settings {
-            return self.settings_window_event(event);
-        }
 
-        let island = kind == WindowKind::Island;
         let now = Instant::now();
         match event {
             WindowEvent::RedrawRequested => self.render(kind, now),
@@ -299,13 +276,9 @@ impl Ui {
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::ScaleFactorChanged { .. } => {
                 (self.primary, self.mons) = Mon::discover(event_loop);
-                if island {
-                    self.place_island_canvas(now);
-                    self.fit_pill(now, false);
-                } else {
-                    self.place_desktop();
-                }
-                self.surface(kind).redraw();
+                self.place_island_canvas(now);
+                self.fit_pill(now, false);
+                self.isl_s.redraw();
             }
             WindowEvent::Moved(p) => {
                 let s = self.surface(kind);
@@ -313,38 +286,34 @@ impl Ui {
                     s.dragged_to = Some((p.x, p.y));
                 }
             }
-            WindowEvent::Focused(false) if island => {
+            WindowEvent::Focused(false) => {
                 self.scrub_frac = None;
                 self.collapse(now);
             }
-            WindowEvent::KeyboardInput { event, .. } if island && event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if let Some(a) = self.on_island_key(event_loop, &event.logical_key, now) {
                     out.push(a);
                 }
             }
             WindowEvent::CursorEntered { .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
-                if island {
-                    self.isl.left_at = None;
-                }
+                self.isl.left_at = None;
             }
             WindowEvent::CursorLeft { .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
-                if island {
-                    self.isl.left_at = Some(now);
-                    self.set_hover(None);
-                }
+                self.isl.left_at = Some(now);
+                self.set_hover(None);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
-                self.surface(kind).cursor = position;
-                if island && self.scrub_frac.is_some() {
+                self.isl_s.cursor = position;
+                if self.scrub_frac.is_some() {
                     self.scrub_frac = Some(self.progress_frac_under());
                     self.isl_s.redraw();
                     return out;
                 }
-                let locked = island && self.cfg.island_locked;
-                let s = self.surface(kind);
+                let locked = self.cfg.island_locked;
+                let s = &mut self.isl_s;
                 if let Some(p0) = s.press {
                     if (position.x - p0.x).hypot(position.y - p0.y) > DRAG_PX * s.window.scale_factor() {
                         s.press = None;
@@ -356,50 +325,43 @@ impl Ui {
                         self.isl.pressed = None;
                     }
                 }
-                if island {
-                    let h = self.hit_under();
-                    self.set_hover(h);
-                }
+                let h = self.hit_under();
+                self.set_hover(h);
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 self.end_drag(event_loop, kind, true, now, &mut out);
                 match state {
                     ElementState::Pressed => {
-                        if island {
-                            if !self.point_in_island_shape(now) {
-                                return out;
-                            }
-                            if self.isl.expanded {
-                                let hit = self.hit_under();
-                                if hit == Some(Hit::Progress) {
-                                    self.isl_s.press = None;
-                                    self.isl.pressed = Some(Hit::Progress);
-                                    self.scrub_frac = Some(self.progress_frac_under());
-                                    self.isl_s.redraw();
-                                    return out;
-                                }
-                                self.isl_s.press = Some(self.isl_s.cursor);
-                                self.isl.pressed = hit;
+                        if !self.point_in_island_shape(now) {
+                            return out;
+                        }
+                        if self.isl.expanded {
+                            let hit = self.hit_under();
+                            if hit == Some(Hit::Progress) {
+                                self.isl_s.press = None;
+                                self.isl.pressed = Some(Hit::Progress);
+                                self.scrub_frac = Some(self.progress_frac_under());
                                 self.isl_s.redraw();
                                 return out;
                             }
+                            self.isl_s.press = Some(self.isl_s.cursor);
+                            self.isl.pressed = hit;
+                            self.isl_s.redraw();
+                            return out;
                         }
-                        let s = self.surface(kind);
-                        s.press = Some(s.cursor);
+                        self.isl_s.press = Some(self.isl_s.cursor);
                     }
                     ElementState::Released => {
-                        if island {
-                            if let Some(frac) = self.scrub_frac.take() {
-                                self.isl.pressed = None;
-                                if let Some(len) = self.player.as_ref().map(|p| p.track.length_ms).filter(|&l| l > 0) {
-                                    let ms = (frac as f64 * len as f64).round() as u64;
-                                    out.push(UiAction::Player(Command::Seek(ms.min(len))));
-                                }
-                                self.isl_s.redraw();
-                                return out;
+                        if let Some(frac) = self.scrub_frac.take() {
+                            self.isl.pressed = None;
+                            if let Some(len) = self.player.as_ref().map(|p| p.track.length_ms).filter(|&l| l > 0) {
+                                let ms = (frac as f64 * len as f64).round() as u64;
+                                out.push(UiAction::Player(Command::Seek(ms.min(len))));
                             }
+                            self.isl_s.redraw();
+                            return out;
                         }
-                        if self.surface(kind).press.take().is_some() && island {
+                        if self.isl_s.press.take().is_some() {
                             out.extend(self.click(event_loop, now));
                         }
                         if self.isl.pressed.take().is_some() {
@@ -409,7 +371,7 @@ impl Ui {
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. }
-                if island && self.point_in_island_shape(now) =>
+                if self.point_in_island_shape(now) =>
             {
                 if self.isl.expanded && self.isl.menu {
                     self.collapse(now);
@@ -536,7 +498,6 @@ impl Ui {
             self.collapse(now);
         }
         self.isl_s.show(want_island, now);
-        self.desk_s.show(active && self.cfg.desktop_visible, now);
 
         if let Some(p) = &self.player {
             let pos = p.position_now();
@@ -565,22 +526,18 @@ impl Ui {
             }
         }
         self.sync_island_input_rect(now);
-        let dscale = self.desk_s.window.scale_factor() as f32;
-        self.desk_s.set_input_rect(None, dscale, self.cfg.click_through);
 
-        let fast_anim = (self.isl_s.shown
-            && (self.isl.transitioning(now) || !self.isl_s.fade.done(now) || self.scrub_frac.is_some()))
-            || (self.desk_s.shown && !self.desk_s.fade.done(now));
+        let fast_anim = self.isl_s.shown
+            && (self.isl.transitioning(now) || !self.isl_s.fade.done(now) || self.scrub_frac.is_some());
         let isl_live = self.isl_s.shown && (fast_anim || playing || self.bars.animating(now));
-        let desk_live = self.desk_s.shown && (!self.desk_s.fade.done(now) || (playing && self.karaoke.is_some()));
         let frame_dt = if fast_anim { FRAME_FAST } else { FRAME_PLAYING };
 
-        if (isl_live || desk_live) && now >= self.next_frame {
+        if isl_live && now >= self.next_frame {
             self.next_frame = now + frame_dt;
-            self.isl_s.dirty |= isl_live;
-            self.desk_s.dirty |= desk_live;
+            self.isl_s.dirty = true;
         }
-        for s in [&mut self.isl_s, &mut self.desk_s] {
+        {
+            let s = &mut self.isl_s;
             if !s.want && s.shown && s.fade.done(now) {
                 s.window.set_visible(false);
                 s.shown = false;
@@ -594,7 +551,7 @@ impl Ui {
                 s.window.request_redraw();
             }
         }
-        if isl_live || desk_live {
+        if isl_live {
             Some(wake.map_or(self.next_frame, |w: Instant| w.min(self.next_frame)))
         } else {
             wake
@@ -604,7 +561,6 @@ impl Ui {
     fn surface(&mut self, kind: WindowKind) -> &mut Surface {
         match kind {
             WindowKind::Island => &mut self.isl_s,
-            WindowKind::Desktop => &mut self.desk_s,
             WindowKind::Settings => self.set_s.as_mut().expect("settings surface"),
         }
     }
@@ -644,10 +600,7 @@ impl Ui {
         self.isl.cur.set(cur, animate && self.isl.expanded, now);
         self.isl.prev.set(prev);
         self.isl.next.set(next);
-        self.desk.cur.set(compact);
-        self.desk.next.set(next);
         self.isl_s.redraw();
-        self.desk_s.redraw();
         if applied {
             self.fit_pill(now, animate);
         }
@@ -678,11 +631,6 @@ impl Ui {
         let scale = self.isl_s.window.scale_factor() as f32;
         let bounds = self.isl.bounds(self.isl_s.size, scale, self.canvas_cx, self.expand_up, now);
         self.isl_s.set_input_rect(Some(bounds), scale, self.cfg.click_through);
-    }
-
-    fn place_desktop(&mut self) {
-        let (size, pos) = desk_geometry(&self.primary, &self.cfg, self.desk_s.window.scale_factor());
-        self.desk_s.place(size, pos);
     }
 
     /// Opens the now-playing card, or the right-click menu when `menu`.
@@ -754,7 +702,6 @@ impl Ui {
             Hit::PrevLine => self.prev_line_target_ms().map(|ms| UiAction::Player(Command::Seek(ms))),
             Hit::NextLine => self.next_line_target_ms().map(|ms| UiAction::Player(Command::Seek(ms))),
             Hit::Progress => None,
-            Hit::Settings => self.activate_menu(el, MenuItem::Settings, now),
             Hit::Menu(item) => self.activate_menu(el, item, now),
         }
     }
@@ -766,7 +713,6 @@ impl Ui {
         match item {
             MenuItem::Hide => cfg.island_visible = false,
             MenuItem::Lock => cfg.island_locked = !cfg.island_locked,
-            MenuItem::Desktop => cfg.desktop_visible = !cfg.desktop_visible,
             MenuItem::ClickThrough => cfg.click_through = !cfg.click_through,
             MenuItem::Karaoke => cfg.karaoke = !cfg.karaoke,
             MenuItem::Settings => {
@@ -890,10 +836,8 @@ impl Ui {
         let Ui {
             text,
             isl_s,
-            desk_s,
             set_s,
             isl,
-            desk,
             settings,
             art,
             bars,
@@ -910,7 +854,6 @@ impl Ui {
         } = self;
         let s = match kind {
             WindowKind::Island => isl_s,
-            WindowKind::Desktop => desk_s,
             WindowKind::Settings => {
                 let Some(s) = set_s.as_mut() else { return };
                 s
@@ -973,10 +916,9 @@ impl Ui {
                     bars: bars.values(now),
                     art_small: art.as_ref().and_then(|a| a.small.as_ref()),
                     art_large: art.as_ref().and_then(|a| a.large.as_ref()),
-                    gradient: art.as_ref().and_then(|a| a.gradient),
+                    art_frost: art.as_ref().and_then(|a| a.frost[light as usize].as_ref()),
                     menu_checked: MENU.map(|(item, _)| match item {
                         MenuItem::Lock => cfg.island_locked,
-                        MenuItem::Desktop => cfg.desktop_visible,
                         MenuItem::ClickThrough => cfg.click_through,
                         MenuItem::Karaoke => cfg.karaoke,
                         MenuItem::Hide | MenuItem::Settings | MenuItem::Quit => false,
@@ -993,11 +935,6 @@ impl Ui {
                 clear_rect(pm, x + w, y, pw, h);
                 // No prev_bounds (show, resize, drag end moving the pill in the canvas): blit everything.
                 (dmg, Some(cur_b))
-            }
-            WindowKind::Desktop => {
-                pm.fill(Color::TRANSPARENT);
-                desk.render(pm, text, scale, cfg.desktop_font_px, !cfg.click_through, kara);
-                (None, None)
             }
             WindowKind::Settings => {
                 pm.fill(Color::TRANSPARENT);
@@ -1333,42 +1270,19 @@ fn island_canvas_geometry(
     ((cw, ch), (win_x, win_y), canvas_cx, expand_up, align)
 }
 
-fn desk_geometry(mon: &Mon, cfg: &UiConfig, scale: f64) -> ((u32, u32), (i32, i32)) {
-    let w = (mon.w as f64 * 0.7) as u32;
-    let h = (desktop::height(cfg.desktop_font_px) as f64 * scale).ceil() as u32;
-    let pos = cfg.desktop_pos.unwrap_or((
-        mon.x + (mon.w as i32 - w as i32) / 2,
-        mon.y + (mon.h as f64 * 0.88) as i32 - h as i32,
-    ));
-    ((w, h), pos)
-}
-
 struct Art {
     src: Arc<model::Rgba>,
-    gradient: Option<([u8; 3], [u8; 3])>,
+    /// 12px thumbnail toned for the dark (0) and light (1) glass.
+    frost: [Option<Pixmap>; 2],
     small: Option<Pixmap>,
     large: Option<Pixmap>,
 }
 
 impl Art {
     fn new(src: Arc<model::Rgba>) -> Self {
-        let gradient = thumb(&src, 2).map(|q| {
-            let px: [[u8; 3]; 4] = std::array::from_fn(|i| {
-                let d = &q.data()[i * 4..];
-                [d[0], d[1], d[2]]
-            });
-            let dist = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (a[i] as i32 - b[i] as i32).pow(2)).sum::<i32>();
-            let mut best = (px[0], px[1]);
-            for a in px {
-                for b in px {
-                    if dist(a, b) > dist(best.0, best.1) {
-                        best = (a, b);
-                    }
-                }
-            }
-            best
-        });
-        Self { src, gradient, small: None, large: None }
+        let frost = thumb(&src, 12);
+        let frost = [false, true].map(|light| frost.clone().map(|pm| island::tone_frost(pm, light)));
+        Self { src, frost, small: None, large: None }
     }
 
     fn prepare(&mut self, small: u32, large: u32) {

@@ -34,7 +34,6 @@ pub enum Action {
     ShowIsland,
     ToggleIsland,
     ToggleLock,
-    ToggleDesktop,
     ToggleClickThrough,
     ToggleKaraoke,
     SetTheme(Theme),
@@ -170,7 +169,6 @@ impl App {
             Action::ToggleIsland => self.cfg.ui.island_visible = !self.cfg.ui.island_visible,
             Action::ShowIsland => self.cfg.ui.island_visible = true,
             Action::ToggleLock => self.cfg.ui.island_locked = !self.cfg.ui.island_locked,
-            Action::ToggleDesktop => self.cfg.ui.desktop_visible = !self.cfg.ui.desktop_visible,
             Action::ToggleClickThrough => self.cfg.ui.click_through = !self.cfg.ui.click_through,
             Action::ToggleKaraoke => self.cfg.ui.karaoke = !self.cfg.ui.karaoke,
             Action::SetTheme(theme) => self.cfg.ui.theme = theme,
@@ -182,7 +180,6 @@ impl App {
             Action::OffsetReset => self.cfg.ui.offset_ms = 0,
             Action::ResetPositions => {
                 self.cfg.ui.island_pos = None;
-                self.cfg.ui.desktop_pos = None;
             }
             Action::ToggleAutostart => {
                 self.set_autostart(!self.autostart);
@@ -216,7 +213,6 @@ impl App {
             UiAction::Moved(kind, pos) => {
                 match kind {
                     WindowKind::Island => self.cfg.ui.island_pos = Some(pos),
-                    WindowKind::Desktop => self.cfg.ui.desktop_pos = Some(pos),
                     WindowKind::Settings => return,
                 }
                 if let Some(ui) = self.ui.as_mut() {
@@ -230,7 +226,6 @@ impl App {
             }
             UiAction::ResetPositions => {
                 self.cfg.ui.island_pos = None;
-                self.cfg.ui.desktop_pos = None;
                 self.sync_all_and_save();
             }
             UiAction::SetLrcDirs(dirs) => {

@@ -1,14 +1,17 @@
 //! Companion settings panel for Lyrics Island.
 //!
-//! One system: neutral surfaces (window, card, control fill) with hairline borders, one blue accent
-//! reserved for switch-on, caret and the 2px focus ring, radii 12 (cards) / 8 (controls) / 6 (segments),
-//! spacing on a 4/8/12/16/24 scale, sentence-case labels, secondary text >= 4.5:1 on cards.
+//! Liquid glass, iOS Settings-like: the whole window is a rounded (28) translucent glass panel over a
+//! serene blue/white gradient with a soft top-left bloom, specular sheen and top-lit rim. Sections are
+//! inset frosted cards (18) with left-inset hairline dividers; controls are pill glass buttons, iOS
+//! switches, pill segments and steppers, rounded (12) text fields. One blue accent for switch-on, caret,
+//! selected segment and the 2px focus ring; text keeps WCAG AA over any desktop (see contrast test).
 //! Below 460 logical px labels stack above full-width controls so narrow windows never clip.
 
 use std::path::{Path, PathBuf};
 
 use tiny_skia::{
-    Color, FillRule, LineCap, Mask, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform,
+    Color, FillRule, GradientStop, LineCap, LinearGradient, Mask, Paint, PathBuilder, Pixmap, Point,
+    RadialGradient, Rect, Shader, SpreadMode, Stroke, Transform,
 };
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
@@ -20,32 +23,36 @@ use crate::hotkeys::format_shortcut;
 use crate::media::players::{self, Seen};
 use crate::model::{PlayerChoice, PlayerEntry, Theme, UiAction};
 
-pub const DEFAULT_W: f32 = 520.0;
-pub const DEFAULT_H: f32 = 640.0;
+pub const DEFAULT_W: f32 = 420.0;
+pub const DEFAULT_H: f32 = 746.0;
 pub const MIN_W: f32 = 360.0;
-pub const MIN_H: f32 = 460.0;
+pub const MIN_H: f32 = 560.0;
 
-const HEADER_H: f32 = 56.0;
+const HEADER_H: f32 = 84.0;
 const NARROW_W: f32 = 460.0;
 const SCROLL_MARGIN: f32 = 18.0;
 /// Space above a section heading, and the heading's own block (text + gap to its card).
 const SECTION_GAP: f32 = 28.0;
 const SECTION_HEAD_H: f32 = 30.0;
-const R_CARD: f32 = 12.0;
-const R_CTRL: f32 = 8.0;
+const R_WINDOW: f32 = 28.0;
+const R_CARD: f32 = 18.0;
+/// Buttons, selectors, steppers and segments are 36 high: fully round pills.
+const R_PILL: f32 = 18.0;
+const R_INPUT: f32 = 12.0;
+/// Window glass opacity: slightly see-through, still AA for all text over a white or black desktop.
+const GLASS_A: f32 = 0.92;
 
-const HEADER_TITLE: Style = style(16.0, 20.0, 700);
+const HEADER_TITLE: Style = style(28.0, 34.0, 700);
 const HEADER_SUB: Style = style(12.5, 16.0, 400);
-const SECTION_HEAD: Style = style(14.5, 18.0, 700);
+const SECTION_HEAD: Style = style(13.0, 18.0, 600);
 const ROW_TITLE: Style = style(14.0, 18.0, 500);
 const ROW_SUB: Style = style(12.5, 16.5, 400);
 const CTRL_TEXT: Style = style(13.0, 17.0, 500);
 const INPUT_TEXT: Style = style(13.0, 17.0, 400);
 const VALUE_TEXT: Style = style(13.5, 18.0, 500);
 
-const HOTKEY_LABELS: [&str; 7] = [
+const HOTKEY_LABELS: [&str; 6] = [
     "Show or hide island",
-    "Show or hide desktop lyrics",
     "Toggle click-through",
     "Play or pause",
     "Lyrics 250 ms earlier",
@@ -70,76 +77,93 @@ fn lrc_placeholder() -> &'static str {
 
 #[derive(Clone, Copy)]
 struct Palette {
-    bg: Color,
-    bg_rgba: Rgba,
-    /// Text field fill: sunken in dark, white in light.
+    /// Window glass gradient, glass alpha included.
+    bg_top: Rgba,
+    bg_bottom: Rgba,
+    /// Soft top-left light bloom and the specular sheen over the top 45%.
+    bloom: Rgba,
+    specular: Rgba,
+    /// Top-lit rim just inside glass edges (top -> bottom) and the outer separating hairline.
+    rim_top: Rgba,
+    rim_bottom: Rgba,
+    hairline: Rgba,
     input_rgba: Rgba,
-    /// Card surface.
-    elevated_rgba: Rgba,
-    /// Resting fill of buttons, steppers, selectors and the segmented track.
+    /// Frosted section card.
+    card_rgba: Rgba,
+    /// Resting glass fill of buttons, steppers and selectors.
     ctrl_rgba: Rgba,
     hover_rgba: Rgba,
+    seg_track: Rgba,
     /// Selected theme segment.
     seg_active: Rgba,
     divider: Rgba,
-    ctrl_border: Rgba,
     switch_off_bg: Rgba,
-    switch_off_knob: Rgba,
     text_primary: Rgba,
     text_secondary: Rgba,
     accent: Rgba,
-    on_accent: Rgba,
+    /// Accent used for text (selected segment): AA on its glass.
+    accent_text: Rgba,
     error: Rgba,
     success: Rgba,
     scrollbar: Rgba,
 }
 
+const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 1.0);
+
 impl Palette {
     fn dark() -> Self {
         Self {
-            bg: Color::from_rgba8(0x11, 0x11, 0x13, 0xFF),
-            bg_rgba: Rgba::rgba8(0x11, 0x11, 0x13, 1.0),
-            input_rgba: Rgba::rgba8(0x11, 0x11, 0x13, 1.0),
-            elevated_rgba: Rgba::rgba8(0x1A, 0x1A, 0x1D, 1.0),
-            ctrl_rgba: Rgba::rgba8(0x25, 0x25, 0x29, 1.0),
-            hover_rgba: Rgba::rgba8(0x30, 0x30, 0x35, 1.0),
-            seg_active: Rgba::rgba8(0x3C, 0x3C, 0x43, 1.0),
-            divider: Rgba::rgba8(0x2A, 0x2A, 0x2F, 1.0),
-            ctrl_border: Rgba::rgba8(0x38, 0x38, 0x3F, 1.0),
-            switch_off_bg: Rgba::rgba8(0x3C, 0x3C, 0x43, 1.0),
-            switch_off_knob: Rgba::rgba8(0xE4, 0xE4, 0xE7, 1.0),
-            text_primary: Rgba::rgba8(0xED, 0xED, 0xEF, 1.0),
-            // 6.6:1 on the card.
-            text_secondary: Rgba::rgba8(0x9E, 0x9E, 0xA7, 1.0),
-            accent: Rgba::rgba8(0x4C, 0x8D, 0xF6, 1.0),
-            on_accent: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            error: Rgba::rgba8(0xF8, 0x8A, 0x8A, 1.0),
-            success: Rgba::rgba8(0x6E, 0xD8, 0x9B, 1.0),
-            scrollbar: Rgba::rgba8(0x55, 0x55, 0x5E, 0.9),
+            bg_top: Rgba::rgba8(0x1C, 0x2C, 0x4C, GLASS_A),
+            bg_bottom: Rgba::rgba8(0x0E, 0x18, 0x30, GLASS_A),
+            // Bloom, sheen and control fills sit below the shared glass tokens: on a 746px-tall pane the
+            // full-strength values push light text under 4.5:1 when a white desktop shows through.
+            bloom: Rgba::rgba8(0x9C, 0xC2, 0xFF, 0.05),
+            specular: WHITE.alpha(0.06),
+            rim_top: WHITE.alpha(0.35),
+            rim_bottom: WHITE.alpha(0.08),
+            hairline: Rgba::rgba8(0, 0, 0, 0.35),
+            input_rgba: Rgba::rgba8(0x06, 0x0E, 0x22, 0.35),
+            card_rgba: WHITE.alpha(0.07),
+            ctrl_rgba: WHITE.alpha(0.08),
+            hover_rgba: WHITE.alpha(0.13),
+            seg_track: Rgba::rgba8(0x06, 0x0E, 0x22, 0.30),
+            seg_active: WHITE.alpha(0.12),
+            divider: WHITE.alpha(0.10),
+            switch_off_bg: WHITE.alpha(0.18),
+            text_primary: Rgba::rgba8(0xF2, 0xF6, 0xFF, 1.0),
+            text_secondary: Rgba::rgba8(220, 230, 250, 0.90),
+            accent: Rgba::rgba8(0x7F, 0xB2, 0xFF, 1.0),
+            accent_text: Rgba::rgba8(0xC8, 0xDE, 0xFF, 1.0),
+            error: Rgba::rgba8(0xFF, 0xD0, 0xD0, 1.0),
+            success: Rgba::rgba8(0xA8, 0xF0, 0xC4, 1.0),
+            scrollbar: WHITE.alpha(0.28),
         }
     }
 
     fn light() -> Self {
         Self {
-            bg: Color::from_rgba8(0xF3, 0xF3, 0xF5, 0xFF),
-            bg_rgba: Rgba::rgba8(0xF3, 0xF3, 0xF5, 1.0),
-            input_rgba: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            elevated_rgba: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            ctrl_rgba: Rgba::rgba8(0xF1, 0xF1, 0xF4, 1.0),
-            hover_rgba: Rgba::rgba8(0xE6, 0xE6, 0xEB, 1.0),
-            seg_active: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            divider: Rgba::rgba8(0xE7, 0xE7, 0xEB, 1.0),
-            ctrl_border: Rgba::rgba8(0xD4, 0xD4, 0xDB, 1.0),
-            switch_off_bg: Rgba::rgba8(0xD4, 0xD4, 0xDB, 1.0),
-            switch_off_knob: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
-            text_primary: Rgba::rgba8(0x18, 0x18, 0x1B, 1.0),
-            // 6.4:1 on white.
-            text_secondary: Rgba::rgba8(0x5E, 0x5E, 0x67, 1.0),
-            accent: Rgba::rgba8(0x25, 0x63, 0xEB, 1.0),
-            on_accent: Rgba::rgba8(0xFF, 0xFF, 0xFF, 1.0),
+            bg_top: Rgba::rgba8(0xF4, 0xF8, 0xFF, GLASS_A),
+            bg_bottom: Rgba::rgba8(0xDC, 0xE8, 0xFA, GLASS_A),
+            bloom: WHITE.alpha(0.30),
+            specular: WHITE.alpha(0.45),
+            rim_top: WHITE.alpha(0.85),
+            rim_bottom: WHITE.alpha(0.25),
+            hairline: Rgba::rgba8(20, 40, 80, 0.10),
+            input_rgba: WHITE.alpha(0.80),
+            card_rgba: WHITE.alpha(0.62),
+            ctrl_rgba: WHITE.alpha(0.30),
+            hover_rgba: WHITE.alpha(0.38),
+            seg_track: Rgba::rgba8(11, 26, 51, 0.07),
+            seg_active: WHITE.alpha(0.95),
+            divider: Rgba::rgba8(11, 26, 51, 0.10),
+            switch_off_bg: Rgba::rgba8(11, 26, 51, 0.14),
+            text_primary: Rgba::rgba8(0x0B, 0x1A, 0x33, 1.0),
+            text_secondary: Rgba::rgba8(11, 26, 51, 0.68),
+            accent: Rgba::rgba8(0x3A, 0x7B, 0xEA, 1.0),
+            accent_text: Rgba::rgba8(0x2A, 0x64, 0xCC, 1.0),
             error: Rgba::rgba8(0xB9, 0x1C, 0x1C, 1.0),
-            success: Rgba::rgba8(0x15, 0x80, 0x3D, 1.0),
-            scrollbar: Rgba::rgba8(0xB8, 0xB8, 0xC0, 0.9),
+            success: Rgba::rgba8(0x15, 0x75, 0x38, 1.0),
+            scrollbar: Rgba::rgba8(11, 26, 51, 0.25),
         }
     }
 }
@@ -190,15 +214,12 @@ enum ControlId {
     ThemeDark,
     ThemeLight,
     ToggleIsland,
-    ToggleDesktop,
     ToggleKaraoke,
     ToggleClickThrough,
     MaxWidthDec,
     MaxWidthInc,
     CompactFontDec,
     CompactFontInc,
-    DesktopFontDec,
-    DesktopFontInc,
     ResetPositions,
     OffsetReset,
     OffsetM250,
@@ -277,7 +298,6 @@ struct Layout {
 
     app_card: RectL,
     row_island_y: f32,
-    row_desktop_y: f32,
     row_karaoke_y: f32,
     row_click_y: f32,
     row_click_h: f32,
@@ -285,8 +305,6 @@ struct Layout {
     max_w_val: RectL,
     row_cfont_y: f32,
     cfont_val: RectL,
-    row_dfont_y: f32,
-    dfont_val: RectL,
     row_pos_y: f32,
     row_pos_h: f32,
 
@@ -318,7 +336,7 @@ struct Layout {
 
     sec_hotkeys_y: f32,
     hotkeys_card: RectL,
-    hotkey_rows: [(f32, f32); 7],
+    hotkey_rows: [(f32, f32); 6],
     restore_row_y: f32,
 }
 
@@ -519,14 +537,13 @@ impl Settings {
         self.last_win_w = win_w;
 
         let pal = if light { Palette::light() } else { Palette::dark() };
-        pm.fill(pal.bg);
+        let (pw, ph) = (pm.width() as f32, pm.height() as f32);
+        paint_window_glass(pm, &pal, pw, ph);
 
         let layout = self.compute_layout(win_w);
         let max_scroll = layout.max_scroll(win_h);
         self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
 
-        let pw = pm.width() as f32;
-        let ph = pm.height() as f32;
         let header_h_px = (HEADER_H * scale).round();
         let body_clip: Clip = (0.0, header_h_px, pw, ph);
         let dy = HEADER_H - self.scroll_y;
@@ -554,7 +571,8 @@ impl Settings {
         // Scrollbar thumb on the right edge when content exceeds the body viewport.
         let body_h = (win_h - HEADER_H).max(1.0);
         if layout.content_h > body_h + 0.5 {
-            let track_h = (body_h - 12.0).max(20.0);
+            // Stop above the rounded bottom corner so the thumb is never clipped by it.
+            let track_h = (body_h - 6.0 - R_WINDOW).max(20.0);
             let thumb_h = ((body_h / layout.content_h) * track_h).clamp(28.0, track_h);
             let frac = if max_scroll > 0.0 { (self.scroll_y / max_scroll).clamp(0.0, 1.0) } else { 0.0 };
             let thumb_y = HEADER_H + 6.0 + frac * (track_h - thumb_h);
@@ -568,8 +586,16 @@ impl Settings {
             );
         }
 
-        // Sticky header rendered last so scrolled controls never bleed over it.
+        // Header is drawn last; the body mask already keeps scrolled content out of it.
         self.render_header(pm, t, &pal, &layout, scale, win_w, header_h_px);
+
+        let win_r = R_WINDOW * scale;
+        glass_rim(pm, RectL::new(0.0, 0.0, pw, ph), win_r, scale, &pal, 1.0, None);
+        // Undecorated transparent window: everything outside the rounded glass stays fully transparent.
+        if let (Some(path), Some(mut m)) = (rrect(0.0, 0.0, pw, ph, win_r), Mask::new(pm.width(), pm.height())) {
+            m.fill_path(&path, FillRule::Winding, true, Transform::identity());
+            pm.apply_mask(&m);
+        }
     }
 
     fn handle_key(
@@ -774,9 +800,6 @@ impl Settings {
             ControlId::CompactFontDec | ControlId::CompactFontInc => {
                 self.step_compact_font(1.0 * dir as f32)
             }
-            ControlId::DesktopFontDec | ControlId::DesktopFontInc => {
-                self.step_desktop_font(2.0 * dir as f32)
-            }
             ControlId::OffsetReset
             | ControlId::OffsetM250
             | ControlId::OffsetM50
@@ -800,10 +823,6 @@ impl Settings {
                 self.cfg.ui.island_visible = !self.cfg.ui.island_visible;
                 (vec![UiAction::SetUiConfig(self.cfg.ui.clone())], false, true)
             }
-            ControlId::ToggleDesktop => {
-                self.cfg.ui.desktop_visible = !self.cfg.ui.desktop_visible;
-                (vec![UiAction::SetUiConfig(self.cfg.ui.clone())], false, true)
-            }
             ControlId::ToggleKaraoke => {
                 self.cfg.ui.karaoke = !self.cfg.ui.karaoke;
                 (vec![UiAction::SetUiConfig(self.cfg.ui.clone())], false, true)
@@ -816,11 +835,8 @@ impl Settings {
             ControlId::MaxWidthInc => self.step_max_width(25.0),
             ControlId::CompactFontDec => self.step_compact_font(-1.0),
             ControlId::CompactFontInc => self.step_compact_font(1.0),
-            ControlId::DesktopFontDec => self.step_desktop_font(-2.0),
-            ControlId::DesktopFontInc => self.step_desktop_font(2.0),
             ControlId::ResetPositions => {
                 self.cfg.ui.island_pos = None;
-                self.cfg.ui.desktop_pos = None;
                 self.positions_status = Some(POS_RESET_STATUS.into());
                 let layout = self.compute_layout(self.last_win_w);
                 self.ensure_focused_visible(&layout, win_h);
@@ -945,15 +961,6 @@ impl Settings {
             return (Vec::new(), false, false);
         }
         self.cfg.ui.island_font_pt = next;
-        (vec![UiAction::SetUiConfig(self.cfg.ui.clone())], false, true)
-    }
-
-    fn step_desktop_font(&mut self, delta: f32) -> (Vec<UiAction>, bool, bool) {
-        let next = (self.cfg.ui.desktop_font_px + delta).round().clamp(16.0, 96.0);
-        if (next - self.cfg.ui.desktop_font_px).abs() < 0.1 {
-            return (Vec::new(), false, false);
-        }
-        self.cfg.ui.desktop_font_px = next;
         (vec![UiAction::SetUiConfig(self.cfg.ui.clone())], false, true)
     }
 
@@ -1160,11 +1167,11 @@ impl Settings {
         controls.push(ControlBox {
             id: ControlId::Close,
             in_header: true,
-            vis: RectL::new(w - 46.0, 10.0, 36.0, 36.0),
+            vis: RectL::new(w - pad_x - 36.0, 18.0, 36.0, 36.0),
             hit: close_hit_rect(w),
         });
 
-        let mut y = 20.0;
+        let mut y = 10.0;
 
         // 1. Appearance
         let sec_appearance_y = y;
@@ -1198,10 +1205,6 @@ impl Settings {
 
         let row_island_y = y;
         push_toggle_control(&mut controls, ControlId::ToggleIsland, inner_x, inner_w, toggle_w, y);
-        y += 49.0;
-
-        let row_desktop_y = y;
-        push_toggle_control(&mut controls, ControlId::ToggleDesktop, inner_x, inner_w, toggle_w, y);
         y += 49.0;
 
         let row_karaoke_y = y;
@@ -1238,18 +1241,6 @@ impl Settings {
             &mut controls,
             ControlId::CompactFontDec,
             ControlId::CompactFontInc,
-            narrow,
-            inner_x,
-            inner_w,
-            y,
-        );
-        y += if narrow { 78.0 } else { 49.0 };
-
-        let row_dfont_y = y;
-        let dfont_val = push_stepper_controls(
-            &mut controls,
-            ControlId::DesktopFontDec,
-            ControlId::DesktopFontInc,
             narrow,
             inner_x,
             inner_w,
@@ -1478,7 +1469,7 @@ impl Settings {
         y += SECTION_HEAD_H;
 
         let hotkeys_card_y = y;
-        let mut hotkey_rows = [(0.0, 0.0); 7];
+        let mut hotkey_rows = [(0.0, 0.0); 6];
         for (idx, slot) in hotkey_rows.iter_mut().enumerate() {
             let ry = y;
             let is_rec = self.recording_hotkey == Some(idx);
@@ -1536,7 +1527,6 @@ impl Settings {
             theme_label_y,
             app_card,
             row_island_y,
-            row_desktop_y,
             row_karaoke_y,
             row_click_y,
             row_click_h,
@@ -1544,8 +1534,6 @@ impl Settings {
             max_w_val,
             row_cfont_y,
             cfont_val,
-            row_dfont_y,
-            dfont_val,
             row_pos_y,
             row_pos_h,
             sec_timing_y,
@@ -1589,28 +1577,24 @@ impl Settings {
         header_h_px: f32,
     ) {
         let pw = pm.width() as f32;
-        fill_rect_px(pm, 0.0, 0.0, pw, header_h_px, pal.bg_rgba, None);
-        fill_rect_px(
-            pm,
-            0.0,
-            (header_h_px - scale.max(1.0)).max(0.0),
-            pw,
-            scale.max(1.0),
-            pal.divider,
-            None,
-        );
+        // iOS-style: the header hairline only appears once content scrolls beneath it.
+        if self.scroll_y > 0.5 {
+            let hw = scale.max(1.0);
+            fill_rect_px(pm, 0.0, (header_h_px - hw).max(0.0), pw, hw, pal.divider, None);
+        }
 
         let close_box = layout.find(ControlId::Close).copied();
+        let title_x = layout.pad_x + 4.0;
         let text_right = close_box.map_or(win_w - layout.pad_x, |c| c.hit.x - 8.0);
-        let max_text_w = ((text_right - layout.pad_x).max(80.0)) * scale;
+        let max_text_w = ((text_right - title_x).max(80.0)) * scale;
         let hdr_clip: Clip = (0.0, 0.0, pw, header_h_px);
 
-        let title_lbl = self.labels.next("Lyrics Island settings");
+        let title_lbl = self.labels.next("Settings");
         title_lbl.layout(t, HEADER_TITLE, scale, max_text_w, 1);
         t.draw(
             pm,
             title_lbl,
-            ((layout.pad_x * scale).round(), (9.0 * scale).round()),
+            ((title_x * scale).round(), (14.0 * scale).round()),
             pal.text_primary,
             hdr_clip,
             None,
@@ -1622,7 +1606,7 @@ impl Settings {
         t.draw(
             pm,
             sub_lbl,
-            ((layout.pad_x * scale).round(), (31.0 * scale).round()),
+            ((title_x * scale).round(), (52.0 * scale).round()),
             pal.text_secondary,
             hdr_clip,
             None,
@@ -1631,13 +1615,11 @@ impl Settings {
         if let Some(cb) = close_box {
             let vr = cb.vis.scaled(scale, 0.0);
             let hovered = self.hover == Some(ControlId::Close);
-            if hovered {
-                fill_rrect(pm, vr, R_CTRL * scale, pal.hover_rgba, None);
-            }
-            let ink = if hovered { pal.text_primary } else { pal.text_secondary };
-            draw_close_icon(pm, vr.x + vr.w / 2.0, vr.y + vr.h / 2.0, scale, ink);
+            let fill = if hovered { pal.hover_rgba } else { pal.ctrl_rgba };
+            ctrl_surface(pm, vr, vr.w / 2.0, scale, fill, pal, None);
+            draw_close_icon(pm, vr.x + vr.w / 2.0, vr.y + vr.h / 2.0, scale, pal.text_primary);
             if self.focus == Some(ControlId::Close) {
-                draw_focus_ring(pm, cb.vis, scale, 0.0, R_CTRL, pal.accent, None);
+                draw_focus_ring(pm, cb.vis, scale, 0.0, cb.vis.w / 2.0, pal.accent, None);
             }
         }
     }
@@ -1672,7 +1654,7 @@ impl Settings {
             dy,
             clip,
         );
-        fill_rrect(pm, layout.theme_track.scaled(scale, dy), (R_CTRL + 1.0) * scale, pal.ctrl_rgba, mask);
+        fill_rrect(pm, layout.theme_track.scaled(scale, dy), (R_PILL + 3.0) * scale, pal.seg_track, mask);
         for (id, name, theme) in [
             (ControlId::ThemeSystem, "System", Theme::System),
             (ControlId::ThemeDark, "Dark", Theme::Dark),
@@ -1694,22 +1676,6 @@ impl Settings {
             layout.row_island_y,
             ControlId::ToggleIsland,
             self.cfg.ui.island_visible,
-            scale,
-            dy,
-            clip,
-            mask,
-        );
-        draw_divider(pm, layout, layout.row_desktop_y - 1.0, scale, dy, pal, mask);
-
-        self.draw_toggle_row(
-            pm,
-            t,
-            pal,
-            layout,
-            "Desktop lyrics overlay",
-            layout.row_desktop_y,
-            ControlId::ToggleDesktop,
-            self.cfg.ui.desktop_visible,
             scale,
             dy,
             clip,
@@ -1805,27 +1771,6 @@ impl Settings {
             ControlId::CompactFontInc,
             self.cfg.ui.island_font_pt <= 8.0,
             self.cfg.ui.island_font_pt >= 18.0,
-            scale,
-            dy,
-            clip,
-            mask,
-        );
-        draw_divider(pm, layout, layout.row_dfont_y - 1.0, scale, dy, pal, mask);
-
-        let dfont_str = format!("{} px", self.cfg.ui.desktop_font_px.round() as i32);
-        self.draw_stepper_row(
-            pm,
-            t,
-            pal,
-            layout,
-            "Desktop lyrics font size",
-            layout.row_dfont_y,
-            layout.dfont_val,
-            &dfont_str,
-            ControlId::DesktopFontDec,
-            ControlId::DesktopFontInc,
-            self.cfg.ui.desktop_font_px <= 16.0,
-            self.cfg.ui.desktop_font_px >= 96.0,
             scale,
             dy,
             clip,
@@ -2252,9 +2197,8 @@ impl Settings {
         );
         draw_card(pm, layout.hotkeys_card.scaled(scale, dy), scale, pal, mask);
 
-        let bindings: [String; 7] = [
+        let bindings: [String; 6] = [
             self.cfg.hotkeys.toggle_island.clone(),
-            self.cfg.hotkeys.toggle_desktop.clone(),
             self.cfg.hotkeys.toggle_click_through.clone(),
             self.cfg.hotkeys.play_pause.clone(),
             self.cfg.hotkeys.offset_earlier.clone(),
@@ -2262,7 +2206,7 @@ impl Settings {
             self.cfg.hotkeys.offset_reset.clone(),
         ];
 
-        for idx in 0..7 {
+        for idx in 0..HOTKEY_LABELS.len() {
             let (ry, rh) = layout.hotkey_rows[idx];
             let is_rec = self.recording_hotkey == Some(idx);
             let stacked = layout.narrow || is_rec;
@@ -2355,7 +2299,8 @@ impl Settings {
         dy: f32,
         clip: Clip,
     ) {
-        self.draw_body_label(pm, t, title, SECTION_HEAD, pal.text_primary, x, y, max_w, 1, scale, dy, clip);
+        // iOS grouped-list heading: small, secondary, aligned with the card's row text.
+        self.draw_body_label(pm, t, title, SECTION_HEAD, pal.text_secondary, x + 16.0, y + 6.0, max_w - 32.0, 1, scale, dy, clip);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2441,17 +2386,24 @@ impl Settings {
             return;
         }
         let hovered = self.hover == Some(cb.id);
-        let (tw, th) = (40.0, 24.0);
+        let (tw, th) = (48.0, 28.0);
         let track_l = RectL::new(cb.vis.x + cb.vis.w - tw, cb.vis.y + (cb.vis.h - th) / 2.0, tw, th);
         let track = track_l.scaled(scale, dy);
         fill_rrect(pm, track, track.h / 2.0, if on { pal.accent } else { pal.switch_off_bg }, mask);
         if hovered {
             fill_rrect(pm, track, track.h / 2.0, pal.text_primary.alpha(0.1), mask);
         }
-        let knob_r = 9.0 * scale;
-        let knob_cx = if on { track.x + track.w - 12.0 * scale } else { track.x + 12.0 * scale };
-        if let Some(circle) = PathBuilder::from_circle(knob_cx, track.y + track.h / 2.0, knob_r) {
-            fill_path(pm, &circle, if on { pal.on_accent } else { pal.switch_off_knob }, mask);
+        let knob_r = 12.0 * scale;
+        let knob_cx = if on { track.x + track.w - 14.0 * scale } else { track.x + 14.0 * scale };
+        let knob_cy = track.y + track.h / 2.0;
+        // Very soft knob shadow, two faint offset halos instead of a hard drop shadow.
+        for (grow, a) in [(2.0, 0.05), (1.0, 0.08)] {
+            if let Some(halo) = PathBuilder::from_circle(knob_cx, knob_cy + scale, knob_r + grow * scale) {
+                fill_path(pm, &halo, Rgba(0.0, 0.0, 0.0, a), mask);
+            }
+        }
+        if let Some(circle) = PathBuilder::from_circle(knob_cx, knob_cy, knob_r) {
+            fill_path(pm, &circle, WHITE, mask);
         }
 
         // Pair color with an explicit On/Off text state so status is never color-only.
@@ -2510,16 +2462,16 @@ impl Settings {
         if vr.y + vr.h < clip.1 || vr.y > clip.3 {
             return;
         }
-        ctrl_surface(pm, vr, R_CTRL * scale, scale, pal.ctrl_rgba, pal.ctrl_border, mask);
+        ctrl_surface(pm, vr, R_PILL * scale, scale, pal.ctrl_rgba, pal, mask);
         for (cb, plus, muted) in [(dec, false, at_min), (inc, true, at_max)] {
             let br = cb.vis.scaled(scale, dy);
             if self.hover == Some(cb.id) && !muted {
-                fill_rrect(pm, br.inflate(-4.0 * scale), (R_CTRL - 2.0) * scale, pal.hover_rgba, mask);
+                fill_rrect(pm, br.inflate(-4.0 * scale), R_PILL * scale, pal.hover_rgba, mask);
             }
             let ink = if muted { pal.text_secondary.alpha(0.5) } else { pal.text_primary };
             draw_sign(pm, br.x + br.w / 2.0, br.y + br.h / 2.0, plus, scale, ink, mask);
             if self.focus == Some(cb.id) {
-                draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
+                draw_focus_ring(pm, cb.vis, scale, dy, R_PILL, pal.accent, mask);
             }
         }
         let val = val_rect.scaled(scale, dy);
@@ -2548,13 +2500,13 @@ impl Settings {
         if vr.y + vr.h < clip.1 || vr.y > clip.3 {
             return;
         }
-        let r = (R_CTRL - 2.0) * scale;
+        let r = vr.h / 2.0;
         if active {
-            ctrl_surface(pm, vr, r, scale, pal.seg_active, pal.ctrl_border, mask);
+            ctrl_surface(pm, vr, r, scale, pal.seg_active, pal, mask);
         } else if self.hover == Some(cb.id) {
             fill_rrect(pm, vr, r, pal.hover_rgba, mask);
         }
-        let ink = if active { pal.text_primary } else { pal.text_secondary };
+        let ink = if active { pal.accent_text } else { pal.text_secondary };
         let lbl = self.labels.next(label);
         lbl.layout(t, CTRL_TEXT, scale, (vr.w - 10.0 * scale).max(1.0), 1);
         let tx = vr.x + ((vr.w - lbl.width()) / 2.0).max(4.0 * scale);
@@ -2562,7 +2514,7 @@ impl Settings {
         t.draw(pm, lbl, (tx.round(), ty.round()), ink, clip, None);
 
         if self.focus == Some(cb.id) {
-            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL - 2.0, pal.accent, mask);
+            draw_focus_ring(pm, cb.vis, scale, dy, cb.vis.h / 2.0, pal.accent, mask);
         }
     }
 
@@ -2582,10 +2534,10 @@ impl Settings {
     ) {
         let ink = if muted { pal.text_secondary.alpha(0.5) } else { pal.text_primary };
         let hovered = self.hover == Some(cb.id) && !muted;
-        self.draw_labeled_ctrl(pm, t, pal, cb, label, ink, hovered, pal.ctrl_border, scale, dy, clip, mask);
+        self.draw_labeled_ctrl(pm, t, pal, cb, label, ink, hovered, None, scale, dy, clip, mask);
     }
 
-    /// Shared look of buttons and shortcut fields: filled surface, hairline, centered label.
+    /// Shared look of buttons and shortcut fields: pill glass surface, optional outline, centered label.
     #[allow(clippy::too_many_arguments)]
     fn draw_labeled_ctrl(
         &mut self,
@@ -2596,7 +2548,7 @@ impl Settings {
         label: &str,
         ink: Rgba,
         hovered: bool,
-        border: Rgba,
+        border: Option<Rgba>,
         scale: f32,
         dy: f32,
         clip: Clip,
@@ -2607,9 +2559,12 @@ impl Settings {
             return;
         }
         let fill = if hovered { pal.hover_rgba } else { pal.ctrl_rgba };
-        ctrl_surface(pm, vr, R_CTRL * scale, scale, fill, border, mask);
+        ctrl_surface(pm, vr, R_PILL * scale, scale, fill, pal, mask);
+        if let Some(c) = border {
+            outline(pm, vr, R_PILL * scale, scale, c, mask);
+        }
 
-        let pad = 10.0 * scale;
+        let pad = 14.0 * scale;
         let lbl = self.labels.next(label);
         lbl.layout(t, CTRL_TEXT, scale, (vr.w - 2.0 * pad).max(1.0), 1);
         let tx = vr.x + ((vr.w - lbl.width()) / 2.0).max(pad);
@@ -2618,7 +2573,7 @@ impl Settings {
         t.draw(pm, lbl, (tx.round(), ty.round()), ink, btn_clip, None);
 
         if self.focus == Some(cb.id) && self.recording_hotkey.is_none_or(|i| cb.id != ControlId::Hotkey(i)) {
-            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
+            draw_focus_ring(pm, cb.vis, scale, dy, R_PILL, pal.accent, mask);
         }
     }
 
@@ -2640,9 +2595,9 @@ impl Settings {
             return;
         }
         let fill = if self.hover == Some(cb.id) { pal.hover_rgba } else { pal.ctrl_rgba };
-        ctrl_surface(pm, vr, R_CTRL * scale, scale, fill, pal.ctrl_border, mask);
+        ctrl_surface(pm, vr, R_PILL * scale, scale, fill, pal, mask);
 
-        let pad_l = 12.0 * scale;
+        let pad_l = 16.0 * scale;
         let chevron_space = 26.0 * scale;
         let avail_w = (vr.w - pad_l - chevron_space).max(1.0);
         let lbl = self.labels.next(value);
@@ -2654,7 +2609,7 @@ impl Settings {
         draw_selector_arrows(pm, vr.x + vr.w - 14.0 * scale, vr.y + vr.h / 2.0, scale, pal.text_secondary, mask);
 
         if self.focus == Some(cb.id) {
-            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
+            draw_focus_ring(pm, cb.vis, scale, dy, R_PILL, pal.accent, mask);
         }
     }
 
@@ -2674,14 +2629,15 @@ impl Settings {
     ) {
         let trimmed = accel.trim();
         let (text, ink) = if recording {
-            (CAPTURE_PROMPT, pal.accent)
+            // The accent outline marks recording; the prompt keeps primary ink for AA on hovered glass.
+            (CAPTURE_PROMPT, pal.text_primary)
         } else if trimmed.is_empty() {
             ("Disabled", pal.text_secondary)
         } else {
             (trimmed, pal.text_primary)
         };
         let hovered = recording || self.hover == Some(cb.id);
-        let border = if recording { pal.accent } else { pal.ctrl_border };
+        let border = recording.then_some(pal.accent);
         self.draw_labeled_ctrl(pm, t, pal, cb, text, ink, hovered, border, scale, dy, clip, mask);
     }
 
@@ -2707,16 +2663,14 @@ impl Settings {
         let focused = self.focus == Some(cb.id);
         let hovered = self.hover == Some(cb.id);
 
-        let border = if has_err {
-            pal.error
+        ctrl_surface(pm, vr, R_INPUT * scale, scale, pal.input_rgba, pal, mask);
+        if has_err {
+            outline(pm, vr, R_INPUT * scale, scale, pal.error, mask);
         } else if hovered && !focused {
-            pal.text_secondary
-        } else {
-            pal.ctrl_border
-        };
-        ctrl_surface(pm, vr, R_CTRL * scale, scale, pal.input_rgba, border, mask);
+            outline(pm, vr, R_INPUT * scale, scale, pal.text_secondary, mask);
+        }
         if focused {
-            draw_focus_ring(pm, cb.vis, scale, dy, R_CTRL, pal.accent, mask);
+            draw_focus_ring(pm, cb.vis, scale, dy, R_INPUT, pal.accent, mask);
         }
 
         let inner_x0 = vr.x + 12.0 * scale;
@@ -2763,7 +2717,9 @@ fn sanitize_w(win_w: f32) -> f32 {
 }
 
 fn close_hit_rect(win_w: f32) -> RectL {
-    RectL::new((win_w - 50.0).max(0.0), 6.0, 44.0, 44.0)
+    // Centred on the 36px glass close button (see compute_layout), 44x44 target.
+    let pad_x = if win_w < NARROW_W { 16.0 } else { 24.0 };
+    RectL::new((win_w - pad_x - 40.0).max(0.0), 14.0, 44.0, 44.0)
 }
 
 fn push_toggle_control(
@@ -2880,10 +2836,27 @@ fn prefix_error(msg: &str) -> String {
     }
 }
 
+fn color_of(c: Rgba) -> Color {
+    Color::from_rgba(c.0, c.1, c.2, c.3.clamp(0.0, 1.0)).unwrap_or(Color::WHITE)
+}
+
 fn paint_of(c: Rgba) -> Paint<'static> {
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba(c.0, c.1, c.2, c.3.clamp(0.0, 1.0)).unwrap_or(Color::WHITE));
+    paint.set_color(color_of(c));
     paint
+}
+
+/// Vertical gradient from `top` at physical y0 to `bottom` at y1.
+fn vgrad_paint(top: Rgba, bottom: Rgba, y0: f32, y1: f32) -> Paint<'static> {
+    let shader = LinearGradient::new(
+        Point::from_xy(0.0, y0),
+        Point::from_xy(0.0, y1.max(y0 + 1.0)),
+        vec![GradientStop::new(0.0, color_of(top)), GradientStop::new(1.0, color_of(bottom))],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )
+    .unwrap_or(Shader::SolidColor(color_of(top)));
+    Paint { shader, ..Paint::default() }
 }
 
 fn fill_path(pm: &mut Pixmap, path: &tiny_skia::Path, c: Rgba, mask: Option<&Mask>) {
@@ -2910,15 +2883,52 @@ fn fill_rect_px(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba, mask: 
     pm.fill_rect(rect, &paint, Transform::identity(), mask);
 }
 
-fn draw_card(pm: &mut Pixmap, r: RectL, scale: f32, pal: &Palette, mask: Option<&Mask>) {
-    ctrl_surface(pm, r, R_CARD * scale, scale, pal.elevated_rgba, pal.divider, mask);
+/// Window glass (physical px): base gradient, soft top-left light bloom, specular sheen on the top 45%.
+fn paint_window_glass(pm: &mut Pixmap, pal: &Palette, pw: f32, ph: f32) {
+    let Some(full) = Rect::from_xywh(0.0, 0.0, pw, ph) else { return };
+    pm.fill_rect(full, &vgrad_paint(pal.bg_top, pal.bg_bottom, 0.0, ph), Transform::identity(), None);
+    let c = Point::from_xy(pw * 0.08, ph * 0.02);
+    if let Some(shader) = RadialGradient::new(
+        c,
+        0.0,
+        c,
+        pw * 1.1,
+        vec![GradientStop::new(0.0, color_of(pal.bloom)), GradientStop::new(1.0, color_of(pal.bloom.alpha(0.0)))],
+        SpreadMode::Pad,
+        Transform::identity(),
+    ) {
+        let paint = Paint { shader, ..Paint::default() };
+        pm.fill_rect(full, &paint, Transform::identity(), None);
+    }
+    let sheen = vgrad_paint(pal.specular, pal.specular.alpha(0.0), 0.0, ph * 0.45);
+    pm.fill_rect(full, &sheen, Transform::identity(), None);
 }
 
-/// Filled rounded rect with a crisp 1px hairline inside its edge (`r` and `radius` in physical px).
-fn ctrl_surface(pm: &mut Pixmap, r: RectL, radius: f32, scale: f32, fill: Rgba, border: Rgba, mask: Option<&Mask>) {
-    fill_rrect(pm, r, radius, fill, mask);
+/// Liquid-glass edge (physical px): separating hairline on the edge, top-lit gradient rim just inside it.
+fn glass_rim(pm: &mut Pixmap, r: RectL, radius: f32, scale: f32, pal: &Palette, strength: f32, mask: Option<&Mask>) {
     let w = scale.max(1.0);
-    stroke_rrect(pm, r.inflate(-w / 2.0), (radius - w / 2.0).max(0.0), w, border, mask);
+    outline(pm, r, radius, scale, pal.hairline, mask);
+    let inner = r.inflate(-1.5 * w);
+    let Some(path) = rrect(inner.x, inner.y, inner.w, inner.h, (radius - 1.5 * w).max(0.0)) else { return };
+    let paint = vgrad_paint(pal.rim_top.alpha(strength), pal.rim_bottom.alpha(strength), r.y, r.y + r.h);
+    pm.stroke_path(&path, &paint, &Stroke { width: w, ..Stroke::default() }, Transform::identity(), mask);
+}
+
+/// Crisp 1px line just inside a rounded rect's edge (physical px).
+fn outline(pm: &mut Pixmap, r: RectL, radius: f32, scale: f32, c: Rgba, mask: Option<&Mask>) {
+    let w = scale.max(1.0);
+    stroke_rrect(pm, r.inflate(-w / 2.0), (radius - w / 2.0).max(0.0), w, c, mask);
+}
+
+fn draw_card(pm: &mut Pixmap, r: RectL, scale: f32, pal: &Palette, mask: Option<&Mask>) {
+    fill_rrect(pm, r, R_CARD * scale, pal.card_rgba, mask);
+    glass_rim(pm, r, R_CARD * scale, scale, pal, 1.0, mask);
+}
+
+/// Glass control: translucent fill with the rim at half strength (`r` and `radius` in physical px).
+fn ctrl_surface(pm: &mut Pixmap, r: RectL, radius: f32, scale: f32, fill: Rgba, pal: &Palette, mask: Option<&Mask>) {
+    fill_rrect(pm, r, radius, fill, mask);
+    glass_rim(pm, r, radius, scale, pal, 0.5, mask);
 }
 
 /// Vector minus / plus for steppers, so the glyphs don't depend on the font's math signs.
@@ -2945,11 +2955,13 @@ fn draw_divider(
     pal: &Palette,
     mask: Option<&Mask>,
 ) {
+    // iOS-style: inset from the left (row text), running to the card's right edge.
+    let x = (layout.inner_x * scale).round();
     fill_rect_px(
         pm,
-        (layout.inner_x * scale).round(),
+        x,
         ((y_logical + dy) * scale).round(),
-        (layout.inner_w * scale).round(),
+        ((layout.pad_x + layout.card_w) * scale).round() - x,
         scale.max(1.0),
         pal.divider,
         mask,
@@ -3380,17 +3392,13 @@ mod tests {
         expected_ui.theme = Theme::Light;
         assert_eq!(actions, vec![UiAction::SetUiConfig(expected_ui.clone())]);
 
-        // Steppers: max compact width (+25), compact font (+1), desktop font (-2), offset (+250).
+        // Steppers: max compact width (+25), compact font (+1), offset (+250).
         let (actions, _, _) = click_control(&mut s, ControlId::MaxWidthInc, DEFAULT_W, DEFAULT_H);
         expected_ui.island_max_width = 875.0;
         assert_eq!(actions, vec![UiAction::SetUiConfig(expected_ui.clone())]);
 
         let (actions, _, _) = click_control(&mut s, ControlId::CompactFontInc, DEFAULT_W, DEFAULT_H);
         expected_ui.island_font_pt = 12.0;
-        assert_eq!(actions, vec![UiAction::SetUiConfig(expected_ui.clone())]);
-
-        let (actions, _, _) = click_control(&mut s, ControlId::DesktopFontDec, DEFAULT_W, DEFAULT_H);
-        expected_ui.desktop_font_px = 32.0;
         assert_eq!(actions, vec![UiAction::SetUiConfig(expected_ui.clone())]);
 
         let (actions, _, _) = click_control(&mut s, ControlId::OffsetP250, DEFAULT_W, DEFAULT_H);
@@ -3423,6 +3431,51 @@ mod tests {
             .chain([LRC_EMPTY_STATE, CAPTURE_PROMPT, POS_RESET_STATUS, lrc_placeholder()])
         {
             assert!(!s_lit.contains('\u{2014}'), "em dash forbidden in UI copy: {s_lit}");
+        }
+    }
+
+    /// Every text colour keeps WCAG AA (4.5:1) on every glass surface, whatever desktop shows through
+    /// the translucent window and wherever the bloom and specular sheen land.
+    #[test]
+    fn glass_text_keeps_wcag_aa_over_any_desktop() {
+        fn over(fg: Rgba, bg: [f32; 3]) -> [f32; 3] {
+            std::array::from_fn(|i| [fg.0, fg.1, fg.2][i] * fg.3 + bg[i] * (1.0 - fg.3))
+        }
+        fn lum(c: [f32; 3]) -> f32 {
+            let l = c.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+            0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        let ratio = |fg: Rgba, bg: [f32; 3]| {
+            let (a, b) = (lum(over(fg, bg)), lum(bg));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for light in [false, true] {
+            let p = if light { Palette::light() } else { Palette::dark() };
+            for desk in [[0.0; 3], [1.0; 3]] {
+                for base in [p.bg_top, p.bg_bottom] {
+                    for (bloom, sheen) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                        let win = over(p.specular.alpha(sheen), over(p.bloom.alpha(bloom), over(base, desk)));
+                        let card = over(p.card_rgba, win);
+                        let track = over(p.seg_track, card);
+                        let cases = [
+                            ("primary/window", p.text_primary, win),
+                            ("secondary/window", p.text_secondary, win),
+                            ("primary/card", p.text_primary, card),
+                            ("secondary/card", p.text_secondary, card),
+                            ("error/card", p.error, card),
+                            ("success/card", p.success, card),
+                            ("primary/button", p.text_primary, over(p.hover_rgba, card)),
+                            ("secondary/input", p.text_secondary, over(p.input_rgba, card)),
+                            ("secondary/segments", p.text_secondary, track),
+                            ("accent/selected segment", p.accent_text, over(p.seg_active, track)),
+                        ];
+                        for (what, fg, bg) in cases {
+                            let r = ratio(fg, bg);
+                            assert!(r >= 4.5, "{what} {r:.2}:1 (light={light}, desk={desk:?}, bloom={bloom}, sheen={sheen})");
+                        }
+                    }
+                }
+            }
         }
     }
 }

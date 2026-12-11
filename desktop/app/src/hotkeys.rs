@@ -323,9 +323,8 @@ mod wayland_portal {
     const PATH: &str = "/org/freedesktop/portal/desktop";
     const IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 
-    const LABELS: [&str; 7] = [
+    const LABELS: [&str; 6] = [
         "Show or hide island",
-        "Show or hide desktop lyrics",
         "Toggle click-through",
         "Play or pause",
         "Show lyrics 250 ms earlier",
@@ -388,7 +387,7 @@ mod wayland_portal {
             }
         });
 
-        let actions: [Action; 7] = initial.bindings().map(|(_, a)| a);
+        let actions: [Action; 6] = initial.bindings().map(|(_, a)| a);
         for msg in act_iter {
             let Ok(msg) = msg else { break };
             let body = msg.body();

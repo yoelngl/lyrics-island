@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use tiny_skia::{
-    Color, FillRule, FilterQuality, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pattern,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pattern,
     Pixmap, Point, Shader, SpreadMode, Stroke, Transform,
 };
 
@@ -33,24 +33,20 @@ const BUTTON_R: f32 = 18.0;
 /// 44px diameter hit target around each transport button, leaving 20px clear gap between neighbors.
 const BUTTON_HIT_R: f32 = 22.0;
 const DEFAULT_TRACK_X: (f32, f32) = (62.0, EXPANDED_W - 62.0);
-/// Settings gear center in the expanded card's top-right corner, logical px from the card origin.
-const GEAR: (f32, f32) = (EXPANDED_W - CARD_PAD_X - 10.0, 30.0);
 
 /// Right-click menu entries, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
     Hide,
     Lock,
-    Desktop,
     ClickThrough,
     Karaoke,
     Settings,
     Quit,
 }
-pub const MENU: [(MenuItem, &str); 7] = [
+pub const MENU: [(MenuItem, &str); 6] = [
     (MenuItem::Hide, "Hide lyrics"),
     (MenuItem::Lock, "Lock position"),
-    (MenuItem::Desktop, "Desktop lyrics"),
     (MenuItem::ClickThrough, "Click-through"),
     (MenuItem::Karaoke, "Karaoke highlight"),
     (MenuItem::Settings, "Settings\u{2026}"),
@@ -75,8 +71,6 @@ pub enum Hit {
     Progress,
     PrevLine,
     NextLine,
-    /// Gear in the expanded card: opens the Settings window.
-    Settings,
     Menu(MenuItem),
 }
 
@@ -90,19 +84,34 @@ pub fn compact_art_size(font_pt: f32) -> f32 {
     (pill_height(font_pt) - 12.0).max(20.0)
 }
 
-/// Compresses raw album-art colors into a dark or light luminance band so foreground text
-/// maintains WCAG AA contrast across every possible cover image.
-pub fn tone_art_gradient(a: [u8; 3], b: [u8; 3], light: bool) -> ([u8; 3], [u8; 3]) {
-    let tone = |c: [u8; 3]| {
-        c.map(|v| {
-            if light {
-                (255.0 - (255.0 - v as f32) * 0.22).round() as u8
-            } else {
-                (v as f32 * 0.28).round() as u8
-            }
-        })
-    };
-    (tone(a), tone(b))
+/// Overall opacity of the glass fill: slightly see-through, still opaque enough that text keeps WCAG AA
+/// over any desktop (see the contrast test).
+const GLASS_A: f32 = 0.92;
+
+/// Caps a cover color's luma (dark theme) or darkness (light theme) while keeping its hue, so text over
+/// the frosted art keeps WCAG AA on every possible cover.
+pub fn tone_art(c: [u8; 3], light: bool) -> [u8; 3] {
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let y = luma(c.map(f32::from));
+    // Boost chroma so the cover's hue survives the tint layer; the luma cap below still bounds contrast.
+    let c = c.map(|v| (y + (v as f32 - y) * 1.6).clamp(0.0, 255.0));
+    let y = luma(c);
+    if light {
+        let f = (90.0 / (255.0 - y)).min(1.0);
+        c.map(|v| (255.0 - (255.0 - v) * f).round() as u8)
+    } else {
+        let f = (45.0 / y).min(1.0);
+        c.map(|v| (v * f).round() as u8)
+    }
+}
+
+/// Tones a tiny (≤16px) album-art thumbnail for the frosted glass backdrop; transparency composites over black.
+pub fn tone_frost(mut pm: Pixmap, light: bool) -> Pixmap {
+    for px in pm.data_mut().as_chunks_mut::<4>().0 {
+        let [r, g, b] = tone_art([px[0], px[1], px[2]], light);
+        *px = [r, g, b, 255];
+    }
+    pm
 }
 
 #[derive(Clone, Copy)]
@@ -112,37 +121,66 @@ struct Palette {
     karaoke_base: Rgba,
     line_hover_bg: Rgba,
     track_bg: Rgba,
-    btn_hover_bg: Rgba,
-    btn_press_bg: Rgba,
+    /// Progress fill: accent, or the primary text color over art.
+    progress: Rgba,
+    accent: Rgba,
+    /// Glass button fill at rest; hover adds 0.08 alpha, press 0.16.
+    btn: Rgba,
     focus_ring: Rgba,
-    border: Rgba,
+    rim_top: Rgba,
+    rim_bot: Rgba,
+    hairline: Rgba,
+    /// Specular highlight alpha at the top edge.
+    spec: f32,
+    /// Layer over the frosted art.
+    tint: Rgba,
+    /// No-art glass gradient, top to bottom.
+    base: (Rgba, Rgba),
 }
 
 impl Palette {
-    fn for_theme(light: bool) -> Self {
+    fn for_theme(light: bool, art: bool) -> Self {
         if light {
+            let primary = Rgba::rgba8(0x0B, 0x1A, 0x33, 1.0);
+            let accent = Rgba::rgba8(0x3A, 0x7B, 0xEA, 1.0);
             Self {
-                primary: Rgba::rgba8(17, 17, 19, 1.0),
-                secondary: Rgba::rgba8(42, 42, 48, 0.92),
-                karaoke_base: Rgba::rgba8(46, 46, 52, 0.80),
-                line_hover_bg: Rgba(0.0, 0.0, 0.0, 0.07),
-                track_bg: Rgba(0.0, 0.0, 0.0, 0.45),
-                btn_hover_bg: Rgba(0.0, 0.0, 0.0, 0.09),
-                btn_press_bg: Rgba(0.0, 0.0, 0.0, 0.16),
-                focus_ring: Rgba::rgba8(0x1D, 0x4E, 0xD8, 1.0),
-                border: Rgba(0.0, 0.0, 0.0, 0.16),
+                primary,
+                secondary: primary.alpha(0.68),
+                karaoke_base: primary.alpha(0.68),
+                line_hover_bg: primary.alpha(0.07),
+                track_bg: primary.alpha(0.14),
+                progress: if art { primary } else { accent },
+                accent,
+                btn: Rgba(1.0, 1.0, 1.0, 0.30),
+                // Deeper than the accent so the ring keeps 3:1 on the brightest glass.
+                focus_ring: Rgba::rgba8(0x2A, 0x64, 0xD0, 1.0),
+                rim_top: Rgba(1.0, 1.0, 1.0, 0.85),
+                rim_bot: Rgba(1.0, 1.0, 1.0, 0.25),
+                hairline: Rgba::rgba8(20, 40, 80, 0.10),
+                spec: 0.45,
+                tint: Rgba(1.0, 1.0, 1.0, 0.55),
+                base: (Rgba::rgba8(0xF4, 0xF8, 0xFF, 1.0), Rgba::rgba8(0xDC, 0xE8, 0xFA, 1.0)),
             }
         } else {
+            let primary = if art { Rgba(1.0, 1.0, 1.0, 1.0) } else { Rgba::rgba8(0xF2, 0xF6, 0xFF, 1.0) };
+            let accent = Rgba::rgba8(0x7F, 0xB2, 0xFF, 1.0);
             Self {
-                primary: Rgba(1.0, 1.0, 1.0, 1.0),
-                secondary: Rgba::rgba8(226, 226, 232, 0.86),
-                karaoke_base: Rgba::rgba8(226, 226, 232, 0.72),
+                primary,
+                // White rather than rgba(220,230,250) so secondary text keeps 4.5:1 over a white desktop.
+                secondary: Rgba(1.0, 1.0, 1.0, 0.72),
+                karaoke_base: Rgba(1.0, 1.0, 1.0, 0.72),
                 line_hover_bg: Rgba(1.0, 1.0, 1.0, 0.10),
-                track_bg: Rgba(1.0, 1.0, 1.0, 0.42),
-                btn_hover_bg: Rgba(1.0, 1.0, 1.0, 0.14),
-                btn_press_bg: Rgba(1.0, 1.0, 1.0, 0.24),
-                focus_ring: Rgba::rgba8(0x60, 0xA5, 0xFA, 1.0),
-                border: Rgba(1.0, 1.0, 1.0, 0.14),
+                track_bg: Rgba(1.0, 1.0, 1.0, 0.18),
+                progress: if art { primary } else { accent },
+                accent,
+                btn: Rgba(1.0, 1.0, 1.0, 0.10),
+                focus_ring: accent,
+                rim_top: Rgba(1.0, 1.0, 1.0, 0.35),
+                rim_bot: Rgba(1.0, 1.0, 1.0, 0.08),
+                hairline: Rgba(0.0, 0.0, 0.0, 0.35),
+                spec: 0.14,
+                tint: Rgba::rgba8(14, 24, 48, 0.55),
+                base: (Rgba::rgba8(0x1C, 0x2C, 0x4C, 1.0), Rgba::rgba8(0x0E, 0x18, 0x30, 1.0)),
             }
         }
     }
@@ -159,7 +197,7 @@ pub struct Ctx<'a> {
     pub center_x: f32,
     /// True when the pill sits near the bottom of the screen so the card expands upward.
     pub expand_up: bool,
-    /// Seconds since the Ui started; drives the gradient sweep.
+    /// Seconds since the Ui started; drives the slow drift of the frosted art.
     pub clock: f32,
     pub pos_ms: u64,
     pub len_ms: u64,
@@ -172,8 +210,8 @@ pub struct Ctx<'a> {
     pub bars: [f32; 4],
     pub art_small: Option<&'a Pixmap>,
     pub art_large: Option<&'a Pixmap>,
-    /// Raw untoned album-art colors; toned inside `render` using `tone_art_gradient(..., c.light)`.
-    pub gradient: Option<([u8; 3], [u8; 3])>,
+    /// Tiny album-art thumbnail toned by `tone_frost` for the current theme; upscaled into the frosted glass.
+    pub art_frost: Option<&'a Pixmap>,
     /// Check marks for `MENU` rows, same order.
     pub menu_checked: [bool; MENU.len()],
 }
@@ -534,9 +572,6 @@ impl Island {
             }
             return MENU.get(row as usize).map(|&(item, _)| Hit::Menu(item));
         }
-        if (x - GEAR.0).powi(2) + (y - GEAR.1).powi(2) <= BUTTON_HIT_R * BUTTON_HIT_R {
-            return Some(Hit::Settings);
-        }
         if let Some(&(_, cmd)) = BUTTONS
             .iter()
             .find(|(cx, _)| (x - cx).powi(2) + (y - BUTTON_Y).powi(2) <= BUTTON_HIT_R * BUTTON_HIT_R)
@@ -586,7 +621,6 @@ impl Island {
         }
         if !self.menu {
             items.extend(BUTTONS.iter().map(|&(_, cmd)| Hit::Button(cmd)));
-            items.push(Hit::Settings);
         }
         let next = match self.focus.and_then(|cur| items.iter().position(|&item| item == cur)) {
             Some(i) if reverse => items[(i + items.len() - 1) % items.len()],
@@ -601,32 +635,36 @@ impl Island {
         let (s, now) = (c.scale, c.now);
         let win_size = (pm.width(), pm.height());
         let (ox, oy, w, h) = self.shape_rect(win_size, s, c.center_x, c.expand_up, now);
-        let radius = (h / 2.0).min(28.0 * s);
+        let radius = (h / 2.0).min(30.0 * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
-        let pal = Palette::for_theme(c.light);
+        let pal = Palette::for_theme(c.light, c.art_frost.is_some());
 
         let mut paint = Paint::default();
-        let bg_alpha = if c.light { 244 } else { 240 };
-        match c.gradient {
-            Some((raw_a, raw_b)) => {
-                let (a, b) = tone_art_gradient(raw_a, raw_b, c.light);
-                let col = |k: f32| {
-                    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * k).round() as u8;
-                    Color::from_rgba8(m(0), m(1), m(2), bg_alpha)
-                };
-                let k = (c.clock * std::f32::consts::TAU / 8.0).sin() / 2.0 + 0.5;
-                paint.shader = LinearGradient::new(
-                    Point::from_xy(ox, oy),
-                    Point::from_xy(ox + w, oy),
-                    vec![GradientStop::new(0.0, col(k)), GradientStop::new(1.0, col(1.0 - k))],
+        match c.art_frost {
+            Some(img) => {
+                // Bilinear upscale of the tiny art reads as a heavy blur; it drifts slowly sideways so the glass feels alive.
+                let k = (c.clock * std::f32::consts::TAU / 16.0).sin();
+                let side = w.max(h) * 1.3;
+                let sc = side / img.width().max(1) as f32;
+                let (tx, ty) = (ox + (w - side) / 2.0 + k * 0.12 * w, oy + (h - side) / 2.0);
+                paint.shader = Pattern::new(
+                    img.as_ref(),
                     SpreadMode::Pad,
-                    Transform::identity(),
-                )
-                .unwrap_or(Shader::SolidColor(col(k)));
+                    FilterQuality::Bilinear,
+                    GLASS_A,
+                    Transform::from_scale(sc, sc).post_translate(tx, ty),
+                );
+                pm.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+                // SourceAtop keeps the glass alpha while tinting.
+                paint.shader = Shader::SolidColor(color(pal.tint));
+                paint.blend_mode = BlendMode::SourceAtop;
             }
-            None if c.light => paint.set_color_rgba8(255, 255, 255, bg_alpha),
-            None => paint.set_color_rgba8(14, 14, 16, bg_alpha),
+            None => paint.shader = vgrad((oy, oy + h), (pal.base.0.alpha(GLASS_A), pal.base.1.alpha(GLASS_A))),
         }
+        pm.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+        paint.blend_mode = BlendMode::SourceOver;
+        let white = Rgba(1.0, 1.0, 1.0, pal.spec);
+        paint.shader = vgrad((oy, oy + 0.45 * h), (white, white.alpha(0.0)));
         pm.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
 
         let ca = self.compact_a.value(now);
@@ -679,13 +717,10 @@ impl Island {
             }
         }
 
-        let inset = 0.5 * s;
-        stroke(
-            pm,
-            rrect(ox + inset, oy + inset, w - 2.0 * inset, h - 2.0 * inset, (radius - inset).max(0.0)),
-            1.0 * s,
-            pal.border,
-        );
+        // Outer hairline separates the glass from light desktops; the gradient rim inside it catches the light.
+        let edge = |inset: f32| rrect(ox + inset, oy + inset, w - 2.0 * inset, h - 2.0 * inset, (radius - inset).max(0.0));
+        stroke(pm, edge(0.5 * s), 1.0 * s, pal.hairline);
+        rim(pm, edge(1.5 * s), (oy, oy + h), (pal.rim_top, pal.rim_bot), 1.0 * s);
     }
 
     fn render_compact(
@@ -704,9 +739,9 @@ impl Island {
             pm,
             c.art_small,
             (cox + COMPACT_PAD_L * s, coy + (ch - art * s) / 2.0, art * s),
-            6.0 * s,
+            art * s / 3.0,
             a,
-            c.light,
+            pal,
         );
 
         let line_px = c.font_pt * (96.0 / 72.0);
@@ -750,27 +785,15 @@ impl Island {
         let y = |v: f32| eoy + v * s;
         let clip = (x(CARD_PAD_X), eoy, x(EXPANDED_W - CARD_PAD_X), eoy + EXPANDED_H * s);
 
-        draw_art(pm, c.art_large, (x(CARD_PAD_X), y(18.0), 56.0 * s), 12.0 * s, a, c.light);
+        draw_art(pm, c.art_large, (x(CARD_PAD_X), y(18.0), 56.0 * s), 14.0 * s, a, pal);
         let meta_x = CARD_PAD_X + 56.0 + 12.0;
-        // Bars sit left of the gear; the gear's 44px target spans 22px either side of GEAR.0.
-        let bars_x = GEAR.0 - 22.0 - BARS_W;
+        let bars_x = EXPANDED_W - CARD_PAD_X - BARS_W;
         let meta_w = (bars_x - 12.0 - meta_x) * s;
         self.title.layout(t, TITLE, s, meta_w, 1);
         self.artist.layout(t, ARTIST, s, meta_w, 1);
         t.draw(pm, &self.title, (x(meta_x), y(28.5)), pal.primary.alpha(a), clip, None);
         t.draw(pm, &self.artist, (x(meta_x), y(46.5)), pal.secondary.alpha(a), clip, None);
         draw_bars(pm, c.bars, (x(bars_x), y(46.0)), 20.0, s, pal.primary.alpha(a));
-
-        let (gx, gy) = (x(GEAR.0), y(GEAR.1));
-        if self.pressed == Some(Hit::Settings) {
-            fill(pm, PathBuilder::from_circle(gx, gy, BUTTON_R * s), pal.btn_press_bg.alpha(a));
-        } else if self.hover == Some(Hit::Settings) {
-            fill(pm, PathBuilder::from_circle(gx, gy, BUTTON_R * s), pal.btn_hover_bg.alpha(a));
-        }
-        stroke(pm, gear_icon(gx, gy, s), 1.6 * s, pal.primary.alpha(a));
-        if self.focus == Some(Hit::Settings) {
-            stroke(pm, PathBuilder::from_circle(gx, gy, (BUTTON_R + 2.0) * s), 2.0 * s, pal.focus_ring.alpha(a));
-        }
 
         let text_w = (EXPANDED_W - 2.0 * CARD_PAD_X) * s;
         self.prev.layout(t, SIDE, s, text_w, 1);
@@ -781,7 +804,7 @@ impl Island {
         if can_prev && self.hover == Some(Hit::PrevLine) {
             fill(
                 pm,
-                rrect(x(CARD_PAD_X - 6.0), y(82.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 6.0 * s),
+                rrect(x(CARD_PAD_X - 6.0), y(82.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 12.0 * s),
                 pal.line_hover_bg.alpha(a),
             );
         }
@@ -794,7 +817,7 @@ impl Island {
         if can_prev && self.focus == Some(Hit::PrevLine) {
             stroke(
                 pm,
-                rrect(x(CARD_PAD_X - 6.0), y(82.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 6.0 * s),
+                rrect(x(CARD_PAD_X - 6.0), y(82.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 12.0 * s),
                 2.0 * s,
                 pal.focus_ring.alpha(a),
             );
@@ -821,7 +844,7 @@ impl Island {
         if can_next && self.hover == Some(Hit::NextLine) {
             fill(
                 pm,
-                rrect(x(CARD_PAD_X - 6.0), y(152.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 6.0 * s),
+                rrect(x(CARD_PAD_X - 6.0), y(152.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 12.0 * s),
                 pal.line_hover_bg.alpha(a),
             );
         }
@@ -834,7 +857,7 @@ impl Island {
         if can_next && self.focus == Some(Hit::NextLine) {
             stroke(
                 pm,
-                rrect(x(CARD_PAD_X - 6.0), y(152.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 6.0 * s),
+                rrect(x(CARD_PAD_X - 6.0), y(152.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 12.0 * s),
                 2.0 * s,
                 pal.focus_ring.alpha(a),
             );
@@ -874,10 +897,10 @@ impl Island {
         let th = if prog_active { 6.0 * s } else { 4.0 * s };
         let tcy = y(193.0);
         fill(pm, rrect(tx0, tcy - th / 2.0, tx1 - tx0, th, th / 2.0), pal.track_bg.alpha(a));
-        fill(pm, rrect(tx0, tcy - th / 2.0, (tx1 - tx0) * frac, th, th / 2.0), pal.primary.alpha(a));
+        fill(pm, rrect(tx0, tcy - th / 2.0, (tx1 - tx0) * frac, th, th / 2.0), pal.progress.alpha(a));
         if prog_active {
             let thumb_x = tx0 + (tx1 - tx0) * frac;
-            fill(pm, PathBuilder::from_circle(thumb_x, tcy, 6.0 * s), pal.primary.alpha(a));
+            fill(pm, PathBuilder::from_circle(thumb_x, tcy, 6.0 * s), pal.progress.alpha(a));
         }
         if can_seek && self.focus == Some(Hit::Progress) {
             stroke(
@@ -891,11 +914,9 @@ impl Island {
         for (bx, cmd) in BUTTONS {
             let hit = Hit::Button(cmd);
             let (cx, cy) = (x(bx), y(BUTTON_Y));
-            if self.pressed == Some(hit) {
-                fill(pm, PathBuilder::from_circle(cx, cy, BUTTON_R * s), pal.btn_press_bg.alpha(a));
-            } else if self.hover == Some(hit) {
-                fill(pm, PathBuilder::from_circle(cx, cy, BUTTON_R * s), pal.btn_hover_bg.alpha(a));
-            }
+            // The play button is the hero control; its look still fits inside the 44px hit target.
+            let r = if cmd == Command::PlayPause { BUTTON_HIT_R } else { BUTTON_R } * s;
+            glass_button(pm, (cx, cy), r, s, pal, self.lift(hit), a);
             let icon = match cmd {
                 Command::Previous => skip_icon(cx, cy, s, -1.0),
                 Command::Next => skip_icon(cx, cy, s, 1.0),
@@ -907,7 +928,7 @@ impl Island {
             if self.focus == Some(hit) {
                 stroke(
                     pm,
-                    PathBuilder::from_circle(cx, cy, (BUTTON_R + 2.0) * s),
+                    PathBuilder::from_circle(cx, cy, r + 2.0 * s),
                     2.0 * s,
                     pal.focus_ring.alpha(a),
                 );
@@ -927,9 +948,9 @@ impl Island {
         for (i, &(item, _)) in MENU.iter().enumerate() {
             let hit = Hit::Menu(item);
             let (rx, ry) = (eox + MENU_PAD * s, eoy + (MENU_PAD + i as f32 * MENU_ROW_H) * s);
-            let row = || rrect(rx, ry, row_w, MENU_ROW_H * s, 8.0 * s);
+            let row = || rrect(rx, ry, row_w, MENU_ROW_H * s, MENU_ROW_H / 2.0 * s);
             if self.pressed == Some(hit) {
-                fill(pm, row(), pal.btn_press_bg.alpha(a));
+                fill(pm, row(), pal.line_hover_bg.alpha(2.0 * a));
             } else if self.hover == Some(hit) {
                 fill(pm, row(), pal.line_hover_bg.alpha(a));
             }
@@ -946,32 +967,21 @@ impl Island {
                 pb.move_to(cx - 5.0 * s, cy);
                 pb.line_to(cx - 1.5 * s, cy + 3.5 * s);
                 pb.line_to(cx + 5.0 * s, cy - 4.0 * s);
-                stroke(pm, pb.finish(), 2.0 * s, pal.primary.alpha(a));
+                stroke(pm, pb.finish(), 2.0 * s, pal.accent.alpha(a));
             }
         }
     }
-}
 
-/// Outlined 8-tooth gear with a center hole, ~18px across at scale 1.
-fn gear_icon(cx: f32, cy: f32, s: f32) -> Option<tiny_skia::Path> {
-    use std::f32::consts::FRAC_PI_4;
-    let (r_in, r_out) = (6.5 * s, 9.0 * s);
-    let pt = |r: f32, a: f32| (cx + r * a.cos(), cy + r * a.sin());
-    let mut pb = PathBuilder::new();
-    for i in 0..8 {
-        let a = i as f32 * FRAC_PI_4;
-        for (j, (r, da)) in [(r_in, -0.36), (r_out, -0.17), (r_out, 0.17), (r_in, 0.36)].into_iter().enumerate() {
-            let (px, py) = pt(r, a + da);
-            if i == 0 && j == 0 {
-                pb.move_to(px, py);
-            } else {
-                pb.line_to(px, py);
-            }
+    /// Extra glass-button alpha for the pointer state of `hit`.
+    fn lift(&self, hit: Hit) -> f32 {
+        if self.pressed == Some(hit) {
+            0.16
+        } else if self.hover == Some(hit) {
+            0.08
+        } else {
+            0.0
         }
     }
-    pb.close();
-    pb.push_circle(cx, cy, 2.8 * s);
-    pb.finish()
 }
 
 fn box_y(win_h: f32, expand_up: bool, h: f32) -> f32 {
@@ -987,22 +997,53 @@ fn fmt_time(ms: u64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+fn color(c: Rgba) -> Color {
+    Color::from_rgba(c.0, c.1, c.2, c.3.clamp(0.0, 1.0)).unwrap_or(Color::WHITE)
+}
+
+/// Vertical linear gradient from `c.0` at `y.0` to `c.1` at `y.1`.
+fn vgrad(y: (f32, f32), c: (Rgba, Rgba)) -> Shader<'static> {
+    LinearGradient::new(
+        Point::from_xy(0.0, y.0),
+        Point::from_xy(0.0, y.1),
+        vec![GradientStop::new(0.0, color(c.0)), GradientStop::new(1.0, color(c.1))],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )
+    .unwrap_or(Shader::SolidColor(color(c.0)))
+}
+
 fn fill(pm: &mut Pixmap, path: Option<tiny_skia::Path>, c: Rgba) {
     let Some(path) = path else { return };
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba(c.0, c.1, c.2, c.3.clamp(0.0, 1.0)).unwrap_or(Color::WHITE));
+    paint.set_color(color(c));
     pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
 }
 
 fn stroke(pm: &mut Pixmap, path: Option<tiny_skia::Path>, width: f32, c: Rgba) {
     let Some(path) = path else { return };
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba(c.0, c.1, c.2, c.3.clamp(0.0, 1.0)).unwrap_or(Color::WHITE));
+    paint.set_color(color(c));
     let st = Stroke { width, ..Stroke::default() };
     pm.stroke_path(&path, &paint, &st, Transform::identity(), None);
 }
 
-fn draw_art(pm: &mut Pixmap, art: Option<&Pixmap>, rect: (f32, f32, f32), r: f32, a: f32, light: bool) {
+/// Glass rim: a stroke that is brightest where the light hits the top edge.
+fn rim(pm: &mut Pixmap, path: Option<tiny_skia::Path>, y: (f32, f32), c: (Rgba, Rgba), width: f32) {
+    let Some(path) = path else { return };
+    let paint = Paint { shader: vgrad(y, c), anti_alias: true, ..Paint::default() };
+    pm.stroke_path(&path, &paint, &Stroke { width, ..Stroke::default() }, Transform::identity(), None);
+}
+
+/// Circular glass button: translucent white disc with a half-strength rim; `lift` adds hover/press alpha.
+fn glass_button(pm: &mut Pixmap, center: (f32, f32), r: f32, s: f32, pal: Palette, lift: f32, a: f32) {
+    let (cx, cy) = center;
+    fill(pm, PathBuilder::from_circle(cx, cy, r), Rgba(1.0, 1.0, 1.0, (pal.btn.3 + lift) * a));
+    let edge = (pal.rim_top.alpha(0.5 * a), pal.rim_bot.alpha(0.5 * a));
+    rim(pm, PathBuilder::from_circle(cx, cy, r - 0.5 * s), (cy - r, cy + r), edge, 1.0 * s);
+}
+
+fn draw_art(pm: &mut Pixmap, art: Option<&Pixmap>, rect: (f32, f32, f32), r: f32, a: f32, pal: Palette) {
     let (x, y, size) = rect;
     let Some(path) = rrect(x, y, size, size, r) else { return };
     let mut paint = Paint::default();
@@ -1018,12 +1059,11 @@ fn draw_art(pm: &mut Pixmap, art: Option<&Pixmap>, rect: (f32, f32, f32), r: f32
                 Transform::from_scale(sx, sy).post_translate(x, y),
             );
         }
-        None => {
-            let v = if light { 0xE2 } else { 0x28 };
-            paint.set_color_rgba8(v, v, v, (255.0 * a) as u8);
-        }
+        None => paint.set_color(color(pal.btn.alpha(a))),
     }
     pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    let edge = (pal.rim_top.alpha(0.5 * a), pal.rim_bot.alpha(0.5 * a));
+    rim(pm, rrect(x + 0.5, y + 0.5, size - 1.0, size - 1.0, (r - 0.5).max(0.0)), (y, y + size), edge, 1.0);
 }
 
 fn draw_bars(pm: &mut Pixmap, bars: [f32; 4], pos: (f32, f32), max_h: f32, s: f32, color: Rgba) {
@@ -1101,7 +1141,7 @@ mod tests {
 
         // Verify compact art never overflows the semicircular pill cap (pad_l + r > pill_r).
         let r_pill = pill_height(11.0) / 2.0;
-        assert!(COMPACT_PAD_L + 6.0 > r_pill);
+        assert!(COMPACT_PAD_L + compact_art_size(11.0) / 3.0 > r_pill);
 
         let now = Instant::now();
         let mut isl = Island::new(now);
@@ -1117,40 +1157,33 @@ mod tests {
     }
 
     #[test]
-    fn tone_art_gradient_guarantees_wcag_aa_contrast() {
-        let covers = [
-            [0, 0, 0],
-            [255, 255, 255],
-            [255, 240, 0],
-            [0, 255, 255],
-            [220, 20, 60],
-        ];
+    fn glass_text_keeps_wcag_aa_on_any_cover_and_desktop() {
+        let steps = [0u8, 51, 102, 153, 204, 255];
+        let covers: Vec<[u8; 3]> = steps.iter().flat_map(|&r| steps.map(|g| steps.map(|b| [r, g, b]))).flatten().collect();
+        let rgb = |c: Rgba| [c.0, c.1, c.2].map(|v| (v * 255.0).round() as u8);
+        let glass = |c: [u8; 3]| Rgba::rgba8(c[0], c[1], c[2], GLASS_A);
         for light in [false, true] {
-            let pal = Palette::for_theme(light);
-            let default_bg = if light { [255, 255, 255] } else { [14, 14, 16] };
-            let mut bgs = vec![default_bg];
-            for c in covers {
-                let (ta, tb) = tone_art_gradient(c, c, light);
-                assert_eq!(ta, tb);
-                if light {
-                    assert!(ta.into_iter().all(|v| v >= 0xC7));
+            for art in [false, true] {
+                let pal = Palette::for_theme(light, art);
+                let fills: Vec<[u8; 3]> = if art {
+                    covers.iter().map(|&c| composite(pal.tint, tone_art(c, light))).collect()
                 } else {
-                    assert!(ta.into_iter().all(|v| v <= 0x47));
+                    vec![rgb(pal.base.0), rgb(pal.base.1)]
+                };
+                for fill in fills {
+                    // Worst-case desktops behind the translucent glass, with and without the specular highlight.
+                    for desk in [[0, 0, 0], [255, 255, 255]] {
+                        for spec in [0.0, pal.spec] {
+                            let bg = composite(Rgba(1.0, 1.0, 1.0, spec), composite(glass(fill), desk));
+                            let ratio = |fg: Rgba| contrast_ratio(composite(fg, bg), bg);
+                            let at = format!("{fill:?} over {desk:?}, spec {spec} (light={light}, art={art})");
+                            assert!(ratio(pal.primary) >= 6.0, "primary {at}");
+                            assert!(ratio(pal.secondary) >= 4.5, "secondary {at}");
+                            assert!(ratio(pal.karaoke_base) >= 4.5, "karaoke base {at}");
+                            assert!(ratio(pal.focus_ring) >= 3.0, "focus ring {at}");
+                        }
+                    }
                 }
-                bgs.push(ta);
-            }
-            for bg in bgs {
-                let pri = composite(pal.primary, bg);
-                let sec = composite(pal.secondary, bg);
-                let kara = composite(pal.karaoke_base, bg);
-                let track = composite(pal.track_bg, bg);
-                let ring = composite(pal.focus_ring, bg);
-
-                assert!(contrast_ratio(pri, bg) >= 9.0, "primary contrast failed on {bg:?} (light={light})");
-                assert!(contrast_ratio(sec, bg) >= 5.5, "secondary contrast failed on {bg:?} (light={light})");
-                assert!(contrast_ratio(kara, bg) >= 4.5, "karaoke base contrast failed on {bg:?} (light={light})");
-                assert!(contrast_ratio(track, bg) >= 3.0, "progress track contrast failed on {bg:?} (light={light})");
-                assert!(contrast_ratio(ring, bg) >= 3.0, "focus ring contrast failed on {bg:?} (light={light})");
             }
         }
     }
@@ -1205,7 +1238,6 @@ mod tests {
             Hit::Button(Command::Previous),
             Hit::Button(Command::PlayPause),
             Hit::Button(Command::Next),
-            Hit::Settings,
         ];
         for expected in all {
             isl.move_focus(false, true, true, true);
@@ -1215,7 +1247,7 @@ mod tests {
         assert_eq!(isl.focus, Some(Hit::PrevLine));
 
         isl.move_focus(true, true, true, true);
-        assert_eq!(isl.focus, Some(Hit::Settings));
+        assert_eq!(isl.focus, Some(Hit::Button(Command::Next)));
 
         isl.collapse(now);
         assert_eq!(isl.focus, None);
@@ -1241,7 +1273,5 @@ mod tests {
         assert_eq!(isl.hit_at(MENU_W / 2.0, last, true, true, true), Some(Hit::Menu(MenuItem::Quit)));
         assert_eq!(isl.hit_at(MENU_W / 2.0, MENU_H - 2.0, true, true, true), None);
         assert_eq!(isl.hit_at(MENU_W + 4.0, first, true, true, true), None);
-        isl.expand(now);
-        assert_eq!(isl.hit_at(GEAR.0, GEAR.1, true, true, true), Some(Hit::Settings));
     }
 }

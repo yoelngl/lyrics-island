@@ -13,7 +13,6 @@ pub struct Tray {
     update_shown: bool,
     island: CheckMenuItem,
     lock: CheckMenuItem,
-    desktop: CheckMenuItem,
     click_through: CheckMenuItem,
     karaoke: CheckMenuItem,
     theme_system: CheckMenuItem,
@@ -38,7 +37,6 @@ fn action(id: &str) -> Option<Action> {
         "settings" => Action::OpenSettings,
         "island" => Action::ToggleIsland,
         "lock" => Action::ToggleLock,
-        "desktop" => Action::ToggleDesktop,
         "click-through" => Action::ToggleClickThrough,
         "karaoke" => Action::ToggleKaraoke,
         "theme:system" => Action::SetTheme(Theme::System),
@@ -67,7 +65,6 @@ impl Tray {
         let settings = MenuItem::with_id("settings", "Settings...", true, None);
         let island = CheckMenuItem::with_id("island", "Show island", true, cfg.island_visible, None);
         let lock = CheckMenuItem::with_id("lock", "Lock island position", true, cfg.island_locked, None);
-        let desktop = CheckMenuItem::with_id("desktop", "Desktop lyrics", true, cfg.desktop_visible, None);
         let click_through =
             CheckMenuItem::with_id("click-through", "Click-through", true, cfg.click_through, None);
         let karaoke = CheckMenuItem::with_id("karaoke", "Karaoke highlight", true, cfg.karaoke, None);
@@ -123,7 +120,6 @@ impl Tray {
             &PredefinedMenuItem::separator(),
             &island,
             &lock,
-            &desktop,
             &click_through,
             &karaoke,
             &theme_menu,
@@ -159,7 +155,6 @@ impl Tray {
             update_shown: false,
             island,
             lock,
-            desktop,
             click_through,
             karaoke,
             theme_system,
@@ -187,7 +182,6 @@ impl Tray {
     pub fn sync(&self, cfg: &UiConfig, autostart: bool, preferred_player: Option<&str>) {
         self.island.set_checked(cfg.island_visible);
         self.lock.set_checked(cfg.island_locked);
-        self.desktop.set_checked(cfg.desktop_visible);
         self.click_through.set_checked(cfg.click_through);
         self.karaoke.set_checked(cfg.karaoke);
         self.theme_system.set_checked(cfg.theme == Theme::System);
@@ -265,7 +259,6 @@ mod tests {
         assert_eq!(action("settings"), Some(Action::OpenSettings));
         assert_eq!(action("island"), Some(Action::ToggleIsland));
         assert_eq!(action("lock"), Some(Action::ToggleLock));
-        assert_eq!(action("desktop"), Some(Action::ToggleDesktop));
         assert_eq!(action("click-through"), Some(Action::ToggleClickThrough));
         assert_eq!(action("karaoke"), Some(Action::ToggleKaraoke));
         assert_eq!(action("theme:system"), Some(Action::SetTheme(Theme::System)));

@@ -132,7 +132,6 @@ pub struct Rgba {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowKind {
     Island,
-    Desktop,
     Settings,
 }
 
@@ -150,19 +149,16 @@ pub enum Theme {
 #[serde(default)]
 pub struct UiConfig {
     pub island_visible: bool,
-    pub desktop_visible: bool,
-    /// Both overlays ignore the mouse.
+    /// The island ignores the mouse.
     pub click_through: bool,
     /// Added to the player position before picking a line.
     pub offset_ms: i64,
-    /// Physical top-left; None = default placement (island top-center, desktop bottom-center of primary monitor).
+    /// Physical top-left; None = top-center of the primary monitor.
     pub island_pos: Option<(i32, i32)>,
-    pub desktop_pos: Option<(i32, i32)>,
     /// The island ignores drags so it stays where it is.
     pub island_locked: bool,
     /// Word-by-word highlight when word timings exist.
     pub karaoke: bool,
-    pub desktop_font_px: f32,
     /// Widest the compact pill grows in logical px (200..=1400).
     pub island_max_width: f32,
     /// Compact lyric line font size in pt (8..=18).
@@ -175,14 +171,11 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             island_visible: true,
-            desktop_visible: false,
             click_through: false,
             offset_ms: 0,
             island_pos: None,
-            desktop_pos: None,
             island_locked: false,
             karaoke: true,
-            desktop_font_px: 34.0,
             island_max_width: 850.0,
             island_font_pt: 11.0,
             theme: Theme::System,
@@ -193,11 +186,6 @@ impl Default for UiConfig {
 impl UiConfig {
     pub fn sanitized(mut self) -> Self {
         self.offset_ms = self.offset_ms.clamp(-30_000, 30_000);
-        self.desktop_font_px = if self.desktop_font_px.is_finite() {
-            self.desktop_font_px.clamp(16.0, 96.0)
-        } else {
-            34.0
-        };
         self.island_max_width = if self.island_max_width.is_finite() {
             self.island_max_width.clamp(200.0, 1400.0)
         } else {
