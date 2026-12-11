@@ -44,16 +44,20 @@ export default class LyricsIslandExtension extends Extension {
 
         this._island = new Island(this._settings);
         Main.layoutManager.addChrome(this._island, {affectsInputRegion: true, trackFullscreen: true});
-        this._island.connect('play-pause', () => this._player?.playPause());
-        this._island.connect('next', () => this._player?.next());
-        this._island.connect('previous', () => this._player?.previous());
+        this._islandIds = [
+            this._island.connect('play-pause', () => this._player?.playPause()),
+            this._island.connect('next', () => this._player?.next()),
+            this._island.connect('previous', () => this._player?.previous()),
+        ];
 
         // Offset and karaoke apply at once, even while paused.
         this._settingsId = this._settings.connect('changed', () => this._tick(true));
 
         this._watcher = new MprisWatcher(this._settings);
-        this._watcher.connect('update', () => this._onUpdate());
-        this._watcher.connect('position', () => this._tick());
+        this._watcherIds = [
+            this._watcher.connect('update', () => this._onUpdate()),
+            this._watcher.connect('position', () => this._tick()),
+        ];
         this._watcher.start();
     }
 
@@ -61,9 +65,11 @@ export default class LyricsIslandExtension extends Extension {
         this._stopTick();
         this._lyricsCancellable?.cancel();
         this._artCancellable?.cancel();
+        this._watcherIds.forEach(id => this._watcher.disconnect(id));
         this._watcher.destroy();
         this._watcher = null;
         this._settings.disconnect(this._settingsId);
+        this._islandIds.forEach(id => this._island.disconnect(id));
         this._island.destroy();
         this._island = null;
         this._provider.destroy();
