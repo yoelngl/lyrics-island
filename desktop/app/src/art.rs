@@ -22,11 +22,25 @@ pub fn load(art: &ArtRef) -> Option<Rgba> {
     let mut img = image::load_from_memory(bytes)
         .map_err(|e| eprintln!("lyrics-island: can't decode album art: {e}"))
         .ok()?;
+    if is_app_icon(&img) {
+        return None;
+    }
     if img.width() > MAX_SIDE || img.height() > MAX_SIDE {
         img = img.thumbnail(MAX_SIDE, MAX_SIDE);
     }
     let img = img.into_rgba8();
     Some(Rgba { width: img.width(), height: img.height(), data: img.into_raw() })
+}
+
+/// Covers are opaque; an image with all four corners transparent is an app logo, e.g. the Chrome icon
+/// Windows reports for a browser tab that hasn't published its artwork.
+fn is_app_icon(img: &image::DynamicImage) -> bool {
+    use image::GenericImageView;
+    let (w, h) = img.dimensions();
+    img.color().has_alpha()
+        && w > 0
+        && h > 0
+        && [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().all(|&(x, y)| img.get_pixel(x, y)[3] < 32)
 }
 
 /// `file:///a%20b.png` → `/a b.png` (`file:///C:/x` → `C:/x` on Windows).
@@ -85,5 +99,24 @@ mod tests {
         let img = load(&ArtRef::Bytes(std::sync::Arc::new(png))).unwrap();
         assert_eq!((img.width, img.height), (256, 150));
         assert_eq!(&img.data[..4], &[1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn rejects_logo_with_transparent_corners() {
+        let png = |img: image::RgbaImage| {
+            let mut out = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+            ArtRef::Bytes(std::sync::Arc::new(out))
+        };
+        // A round logo: opaque disc, transparent corners.
+        let logo = image::RgbaImage::from_fn(64, 64, |x, y| {
+            let (dx, dy) = (x as i32 - 32, y as i32 - 32);
+            image::Rgba(if dx * dx + dy * dy < 30 * 30 { [200, 40, 40, 255] } else { [0, 0, 0, 0] })
+        });
+        assert!(load(&png(logo)).is_none());
+        // A cover with one transparent corner is still a cover.
+        let mut cover = image::RgbaImage::from_pixel(64, 64, image::Rgba([10, 20, 30, 255]));
+        cover.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        assert!(load(&png(cover)).is_some());
     }
 }

@@ -2,7 +2,7 @@
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::windows::core::Result;
 use ::windows::Media::Control::{
@@ -21,8 +21,12 @@ use crate::model::{ArtRef, Command, PlayerChoice, PlayerEntry, PlayerState, Stat
 /// Seconds between 1601-01-01 (WinRT DateTime epoch) and 1970-01-01.
 const EPOCH_DIFF_S: i64 = 11_644_473_600;
 
-/// Thumbnails are only fetched once per track; keyed by app + title + artist + album.
-type ArtCache = Option<((String, String, String, String), Arc<Vec<u8>>)>;
+/// Last thumbnail per track (app + title + artist + album) and when it was read.
+type ArtCache = Option<((String, String, String, String), Option<Arc<Vec<u8>>>, Instant)>;
+
+/// Browsers publish the cover after the title, and until then GSMTC hands out the browser's own icon,
+/// so the thumbnail is re-read during a track instead of kept from the first read.
+const ART_REFRESH: Duration = Duration::from_secs(2);
 
 pub(super) fn run(
     _tx: Sender<Msg>,
@@ -138,14 +142,16 @@ fn sample(session: &Session, art: &mut ArtCache) -> Result<Option<PlayerState>> 
     let album = props.AlbumTitle()?.to_string();
 
     let key = (player.clone(), title.clone(), artist.clone(), album.clone());
-    let bytes = match art.as_ref().filter(|(k, _)| *k == key) {
-        Some((_, b)) => Some(b.clone()),
-        // Apps often publish the thumbnail a moment after the title, so a miss is retried next poll.
-        None => read_thumbnail(&props).ok().filter(|b| !b.is_empty()).map(|b| {
-            let b = Arc::new(b);
-            *art = Some((key, b.clone()));
+    let cached = art.as_ref().filter(|(k, _, _)| *k == key);
+    let bytes = match cached {
+        Some((_, b, read_at)) if read_at.elapsed() < ART_REFRESH => b.clone(),
+        _ => {
+            // A failed or empty read keeps what this track already had.
+            let prev = cached.and_then(|(_, b, _)| b.clone());
+            let b = read_thumbnail(&props).ok().filter(|b| !b.is_empty()).map(Arc::new).or(prev);
+            *art = Some((key, b.clone(), Instant::now()));
             b
-        }),
+        }
     };
 
     let timeline = session.GetTimelineProperties()?;
