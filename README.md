@@ -451,7 +451,7 @@ glib-compile-schemas schemas/
 | `schemas/` | Settings schema |
 | `desktop/` | Rust desktop app; see [`desktop/README.md`](desktop/README.md) |
 
-To publish a desktop release, bump `version` in `desktop/app/Cargo.toml` and push a matching tag (`git tag v0.1.0 && git push origin v0.1.0`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release.
+To publish a desktop release, bump `version` in `desktop/app/Cargo.toml` and push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release.
 
 ## License
 

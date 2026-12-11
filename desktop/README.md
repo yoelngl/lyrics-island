@@ -25,7 +25,7 @@ Download the build for your system from the [latest GitHub release](https://gith
 
 Linux packages need OpenSSL 3 and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
 
-To cut a release, bump `version` in `app/Cargo.toml`, then push a matching tag (`git tag v0.1.0 && git push origin v0.1.0`); the workflow attaches every package above to the GitHub release.
+To cut a release, bump `version` in `app/Cargo.toml`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`); the workflow attaches every package above to the GitHub release.
 
 From the unpacked Linux tarball or from `desktop/` in a source checkout, `install.sh` installs the binary to `${PREFIX:-$HOME/.local}/bin/lyrics-island` together with the desktop entry and icon under `${XDG_DATA_HOME:-$HOME/.local/share}`:
 
