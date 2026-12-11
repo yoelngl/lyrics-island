@@ -381,9 +381,11 @@ export const Island = GObject.registerClass({
     _paintGradient() {
         const [a, b] = this._artColors;
         const light = this.has_style_class_name('light');
-        // Keep the theme's text readable: darken for white text, wash out for black.
-        const tone = v => Math.round(light ? v + (255 - v) * 0.65 : v * 0.5);
-        const mix = k => `rgb(${a.map((v, i) => tone(v + (b[i] - v) * k)).join(',')})`;
+        // Glass tinted by the cover: washed toward white for navy text, toward deep navy for white text.
+        const navy = [14, 24, 48];
+        // 0.35/0.65 keeps white text ≥ 4.5:1 even on a white cover.
+        const tone = (v, i) => Math.round(light ? v + (255 - v) * 0.72 : v * 0.35 + navy[i] * 0.65);
+        const mix = k => `rgba(${a.map((v, i) => tone(v + (b[i] - v) * k, i)).join(',')}, 0.9)`;
         // The two ends trade colors back and forth, which reads as the gradient sweeping across.
         const k = (Math.sin(GLib.get_monotonic_time() / 1e6 * 2 * Math.PI / GRADIENT_PERIOD_S) + 1) / 2;
         this.set_style('background-gradient-direction: horizontal; ' +

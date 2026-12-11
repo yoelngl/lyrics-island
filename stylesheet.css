@@ -1,11 +1,18 @@
+/* Liquid glass: translucent blue-white panels, a bright inner rim on top, rounded everything.
+   Dark is the default; .light swaps to the white glass. Art colours come from island.js as a gradient. */
+
 .lyrics-island {
-  background-color: #000;
-  border-radius: 14px;
-  color: #fff;
+  background-gradient-direction: vertical;
+  background-gradient-start: rgba(28, 44, 76, 0.9);
+  background-gradient-end: rgba(14, 24, 48, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  color: #f2f6ff;
 }
 
 .lyrics-island.expanded {
-  border-radius: 28px;
+  border-radius: 30px;
 }
 
 .li-compact {
@@ -15,21 +22,22 @@
 
 .li-art-small,
 .li-art-large {
-  background-color: #262626;
+  background-color: rgba(255, 255, 255, 0.12);
   background-size: cover;
+  border: 1px solid rgba(255, 255, 255, 0.22);
 }
 
-.li-art-small { border-radius: 7px; }
-.li-art-large { border-radius: 12px; }
+.li-art-small { border-radius: 9px; }
+.li-art-large { border-radius: 14px; }
 
 .li-line {
-  color: #fff;
+  color: #f2f6ff;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .li-expanded {
-  padding: 16px 20px 14px;
+  padding: 18px 20px 14px;
   spacing: 12px;
 }
 
@@ -41,7 +49,7 @@
 }
 
 .li-artist {
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(220, 230, 250, 0.72);
   font-size: 10pt;
 }
 
@@ -49,7 +57,7 @@
 
 .li-prev,
 .li-next {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(220, 230, 250, 0.5);
   font-size: 10pt;
   min-height: 16px;
 }
@@ -63,70 +71,82 @@
 .li-progress { spacing: 10px; }
 
 .li-time {
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(220, 230, 250, 0.72);
   font-size: 8.5pt;
 }
 
 .li-credit {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(220, 230, 250, 0.5);
   font-size: 8pt;
 }
 
 .li-track {
-  height: 4px;
-  border-radius: 2px;
+  height: 5px;
+  border-radius: 3px;
   background-color: rgba(255, 255, 255, 0.18);
 }
 
 .li-fill {
-  height: 4px;
-  border-radius: 2px;
-  background-color: #fff;
+  height: 5px;
+  border-radius: 3px;
+  background-color: #7fb2ff;
 }
 
-.li-controls { spacing: 28px; }
+.li-controls { spacing: 24px; }
 
+/* Circular glass buttons. */
 .li-control {
-  padding: 6px;
+  padding: 8px;
   border-radius: 99px;
-  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #f2f6ff;
 }
 
-.li-control:hover { background-color: rgba(255, 255, 255, 0.14); }
-.li-control:active { background-color: rgba(255, 255, 255, 0.24); }
+.li-control:hover { background-color: rgba(255, 255, 255, 0.18); }
+.li-control:active { background-color: rgba(255, 255, 255, 0.26); }
 
 .li-bars { spacing: 2px; }
 
 .li-bar {
   width: 3px;
   border-radius: 2px;
-  background-color: #fff;
+  background-color: #f2f6ff;
 }
 
-/* Light theme: same layout, inverted colors. */
+/* Light theme: white frosted glass, navy text. */
 .lyrics-island.light {
-  background-color: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  color: #000;
+  background-gradient-start: rgba(244, 248, 255, 0.92);
+  background-gradient-end: rgba(220, 232, 250, 0.92);
+  border: 1px solid rgba(20, 40, 80, 0.12);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9);
+  color: #0b1a33;
 }
 
 .lyrics-island.light .li-art-small,
-.lyrics-island.light .li-art-large { background-color: #e0e0e0; }
+.lyrics-island.light .li-art-large {
+  background-color: rgba(11, 26, 51, 0.08);
+  border-color: rgba(255, 255, 255, 0.85);
+}
 
 .lyrics-island.light .li-line,
-.lyrics-island.light .li-control { color: #000; }
+.lyrics-island.light .li-control { color: #0b1a33; }
 
-.lyrics-island.light .li-artist { color: rgba(0, 0, 0, 0.6); }
+.lyrics-island.light .li-artist,
+.lyrics-island.light .li-time { color: rgba(11, 26, 51, 0.68); }
 
 .lyrics-island.light .li-prev,
 .lyrics-island.light .li-next,
-.lyrics-island.light .li-credit { color: rgba(0, 0, 0, 0.45); }
+.lyrics-island.light .li-credit { color: rgba(11, 26, 51, 0.5); }
 
-.lyrics-island.light .li-time { color: rgba(0, 0, 0, 0.55); }
-.lyrics-island.light .li-track { background-color: rgba(0, 0, 0, 0.15); }
+.lyrics-island.light .li-track { background-color: rgba(11, 26, 51, 0.14); }
+.lyrics-island.light .li-fill { background-color: #3a7bea; }
+.lyrics-island.light .li-bar { background-color: #0b1a33; }
 
-.lyrics-island.light .li-fill,
-.lyrics-island.light .li-bar { background-color: #000; }
+.lyrics-island.light .li-control {
+  border-color: rgba(255, 255, 255, 0.9);
+  background-color: rgba(255, 255, 255, 0.45);
+}
 
-.lyrics-island.light .li-control:hover { background-color: rgba(0, 0, 0, 0.1); }
-.lyrics-island.light .li-control:active { background-color: rgba(0, 0, 0, 0.18); }
+.lyrics-island.light .li-control:hover { background-color: rgba(255, 255, 255, 0.65); }
+.lyrics-island.light .li-control:active { background-color: rgba(255, 255, 255, 0.8); }
