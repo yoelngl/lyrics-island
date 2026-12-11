@@ -1,8 +1,8 @@
 {
   "uuid": "lyrics-island@b-log",
   "name": "Lyrics Island",
-  "description": "Dynamic Island-style synced lyrics for YouTube Music (Pear Desktop) and other MPRIS players.",
+  "description": "Dynamic Island-style synced lyrics in the top bar for YouTube Music (Pear Desktop), Spotify, SoundCloud, Apple Music and other MPRIS players, with a word-by-word karaoke highlight and playback controls.\n\nLyrics are looked up online for the playing track (title, artist, album and duration are sent to services such as LRCLIB, Better Lyrics, lrc.red, Netease, QQ Music and KuGou) and cached locally.",
   "shell-version": ["45", "46", "47"],
   "settings-schema": "org.gnome.shell.extensions.lyrics-island",
-  "version": 1
+  "url": "https://github.com/yoelngl/lyrics-island"
 }
