@@ -219,7 +219,7 @@ Windows 10 or 11, 64-bit. No administrator rights needed.
 2. Run it. The build is not signed, so SmartScreen may say *Windows protected your PC*: click **More info**, then **Run anyway**.
 3. Click through Setup. It installs to `%LOCALAPPDATA%\Programs\Lyrics Island\`, adds **Lyrics Island** to the Start menu (so you can find it by typing "Lyrics" in the taskbar search), and starts the app.
 4. The island appears at the top centre of the screen, and an icon appears in the system tray (it may be hidden behind the `^` arrow).
-5. Optional: right-click the tray icon and choose **Launch at login**, or right-click **Lyrics Island** in Start and choose **Pin to taskbar**.
+5. **Launch at login** is on from the first start; turn it off in the tray menu if you don't want it. Right-click **Lyrics Island** in Start and choose **Pin to taskbar** for a taskbar button.
 
 Any player that shows up in the Windows volume / media flyout works (Spotify, browsers, Apple Music, Pear Desktop and so on).
 
@@ -227,7 +227,7 @@ Any player that shows up in the Windows volume / media flyout works (Spotify, br
 
 **Uninstall:** **Settings → Apps → Installed apps → Lyrics Island → Uninstall**. This also removes the Start menu entry and **Launch at login**. Settings (`%APPDATA%\lyrics-island\`) and the lyrics cache (`%LOCALAPPDATA%\lyrics-island\`) are kept; delete them by hand if you like.
 
-**Portable instead:** `lyrics-island-<version>-windows-x86_64.exe` runs without installing. Keep it in a permanent folder before turning on **Launch at login**, which remembers its location. The portable copy doesn't update itself; the tray shows **Update available** with a link to the release instead.
+**Portable instead:** `lyrics-island-<version>-windows-x86_64.exe` runs without installing. Move it to a permanent folder before the first start: **Launch at login** is switched on then and remembers its location. The portable copy doesn't update itself; the tray shows **Update available** with a link to the release instead.
 
 ### macOS
 
@@ -244,7 +244,7 @@ macOS 11 or later on Apple silicon (M1 and newer). There is no Intel build; Inte
 
 4. The island appears at the top of the screen, and an icon appears in the menu bar. The app has no Dock icon while it runs normally.
 5. The first time it reads Spotify or Music, macOS may ask to let Lyrics Island control them; click **OK**.
-6. Optional: choose **Launch at login** in the menu bar icon's menu.
+6. **Launch at login** is on from the first start; turn it off in the menu bar icon's menu if you don't want it.
 
 **Uninstall:** turn off **Launch at login**, choose **Quit**, drag the app from Applications to the Trash, and optionally delete `~/Library/Application Support/lyrics-island/` (settings) and `~/Library/Caches/lyrics-island/` (lyrics cache).
 
@@ -292,7 +292,7 @@ cd lyrics-island
 
 This puts the binary in `~/.local/bin/lyrics-island` and adds a menu entry and icon. Set `PREFIX` to install elsewhere (`PREFIX=/opt/lyrics-island ./install.sh`).
 
-**Start it** from your app menu (**Lyrics Island**) or by running `lyrics-island`. Enable **Launch at login** from the tray menu to start it with every login.
+**Start it** from your app menu (**Lyrics Island**) or by running `lyrics-island`. It starts with every login from then on (**Launch at login** in the tray menu turns that off).
 
 **Tray icon on GNOME:** GNOME has no tray by default. Install the [AppIndicator and KStatusNotifierItem Support](https://extensions.gnome.org/extension/615/appindicator-support/) extension (Ubuntu ships it already) to get the tray menu. Without it, open Settings from the app icon's right-click menu or with `lyrics-island --settings`.
 

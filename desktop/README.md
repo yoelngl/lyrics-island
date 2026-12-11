@@ -69,6 +69,8 @@ Settings are stored as `config.json` in:
 
 The file is created with defaults on first start, and **Open config file** in the tray menu opens it in your text editor. External edits to `config.json` are reloaded automatically while the app is running. At startup, a file that isn't valid JSON is renamed to `config.json.bak` and replaced with defaults.
 
+**Launch at login** is switched on at that first start (no `config.json` yet). It isn't stored in `config.json` but in the system's own place (Linux `~/.config/autostart/`, macOS `~/Library/LaunchAgents/`, Windows the `HKCU\…\Run` registry key), so turning it off sticks across restarts and updates.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `ui.island_visible` | `true` | Show the island |

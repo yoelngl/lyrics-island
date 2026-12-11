@@ -534,7 +534,14 @@ fn main() {
     };
     let proxy = event_loop.create_proxy();
     instance_guard.spawn_ipc(proxy.clone());
+    // Launch at login defaults to on: enabled once, on the very first start (no config yet), so turning it off sticks.
+    let first_run = !Config::path().exists();
     let (cfg, cfg_mtime) = Config::load();
+    if first_run {
+        if let Err(e) = autostart::set_enabled(true) {
+            eprintln!("lyrics-island: can't enable launch at login: {e}");
+        }
+    }
     let mut app = App {
         proxy,
         cfg,

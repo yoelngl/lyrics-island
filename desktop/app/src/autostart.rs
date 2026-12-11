@@ -25,6 +25,9 @@ pub fn is_enabled() -> bool {
 
 pub fn set_enabled(enable: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("can't locate executable: {e}"))?;
+    // Inside an AppImage current_exe is the temporary mount; $APPIMAGE is the file that survives a restart.
+    #[cfg(target_os = "linux")]
+    let exe = std::env::var_os("APPIMAGE").map_or(exe, PathBuf::from);
     #[cfg(target_os = "linux")]
     {
         let path = linux_path().ok_or_else(|| "config folder unavailable".to_owned())?;
