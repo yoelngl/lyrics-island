@@ -2,6 +2,15 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
+## [0.4.2] - 2026-12-16
+
+### macOS
+- Play/pause, next, previous and seeking from the island and the card now reach the player (Apple Music, Spotify, YouTube in a browser, …); before, they were often lost.
+- Clicks beside the island and the open card go to the app underneath instead of being blocked by the island's window.
+- The playback bubbles hide as soon as the pointer leaves the island.
+
+Thanks to [@felixcary](https://github.com/felixcary) for these fixes ([#1](https://github.com/yoelngl/lyrics-island/pull/1)).
+
 ## [0.4.1] - 2026-12-16
 
 ### Placement
