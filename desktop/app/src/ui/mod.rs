@@ -418,15 +418,7 @@ impl Ui {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
-                self.isl.left_at = Some(now);
-                self.hovering = false;
-                if self.isl.hover.take().is_some() {
-                    self.isl_s.redraw();
-                }
-                self.sync_bubbles(now);
-                if self.resize.is_none() {
-                    self.cursors.set(&self.isl_s.window, Pointer::Default);
-                }
+                self.pointer_left(now);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
@@ -725,8 +717,26 @@ impl Ui {
         }
     }
 
+    /// What `CursorLeft` does besides ending a drag.
+    fn pointer_left(&mut self, now: Instant) {
+        self.isl.left_at = Some(now);
+        self.hovering = false;
+        if self.isl.hover.take().is_some() {
+            self.isl_s.redraw();
+        }
+        self.sync_bubbles(now);
+        if self.resize.is_none() {
+            self.cursors.set(&self.isl_s.window, Pointer::Default);
+        }
+    }
+
     pub fn update(&mut self) -> Option<Instant> {
         let now = Instant::now();
+        // The window stops taking input once the pointer leaves the island, so AppKit sends no CursorLeft.
+        #[cfg(target_os = "macos")]
+        if present::take_pointer_left() && self.hovering {
+            self.pointer_left(now);
+        }
         let active = self.player.as_ref().is_some_and(|p| p.status != Status::Stopped);
         let playing = self.player.as_ref().is_some_and(|p| p.status == Status::Playing);
         let want_island = active && self.cfg.island_visible;

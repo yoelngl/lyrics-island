@@ -26,6 +26,8 @@ struct Input {
     /// Interactive rect in window points, top-left origin.
     rect: Option<[f64; 4]>,
     click_through: bool,
+    /// The window just stopped taking input; AppKit then sends no mouseExited.
+    left: bool,
 }
 
 thread_local! { static INPUT: RefCell<Input> = RefCell::new(Input::default()); }
@@ -33,7 +35,7 @@ thread_local! { static INPUT: RefCell<Input> = RefCell::new(Input::default()); }
 /// The window is bigger than the island, so it only takes mouse events while the pointer is over the island;
 /// everywhere else the clicks go to the app underneath.
 fn update_hittest() {
-    INPUT.with_borrow(|i| {
+    INPUT.with_borrow_mut(|i| {
         let Some(win) = &i.window else { return };
         let inside = !i.click_through
             && i.rect.is_some_and(|[x, y, w, h]| {
@@ -43,8 +45,14 @@ fn update_hittest() {
             });
         if win.ignoresMouseEvents() == inside {
             win.setIgnoresMouseEvents(!inside);
+            i.left |= !inside;
         }
     });
+}
+
+/// True once after the pointer left the island; polled from the event loop's `about_to_wait`.
+pub fn take_pointer_left() -> bool {
+    INPUT.with_borrow_mut(|i| std::mem::take(&mut i.left))
 }
 
 pub struct Presenter {
@@ -82,8 +90,8 @@ impl Presenter {
         static MONITORS: std::sync::Once = std::sync::Once::new();
         MONITORS.call_once(|| {
             // Global: pointer moves over other apps (while we ignore the mouse); local: moves over us.
-            let global = RcBlock::new(|_: std::ptr::NonNull<NSEvent>| update_hittest());
-            let local = RcBlock::new(|e: std::ptr::NonNull<NSEvent>| {
+            let global = RcBlock::new(|_: ptr::NonNull<NSEvent>| update_hittest());
+            let local = RcBlock::new(|e: ptr::NonNull<NSEvent>| {
                 update_hittest();
                 e.as_ptr()
             });

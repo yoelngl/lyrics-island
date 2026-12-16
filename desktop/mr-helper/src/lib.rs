@@ -160,6 +160,16 @@ mod mac {
     /// Sends the command named by $LYRICS_ISLAND_CMD and exits.
     #[no_mangle]
     pub extern "C" fn lyrics_island_send(_interp: *mut c_void, _cv: *mut c_void) {
+        send_and_exit();
+    }
+
+    /// Commands go out over XPC asynchronously, so exiting at once drops them.
+    fn exit_after_delivery(code: i32) -> ! {
+        std::thread::sleep(Duration::from_millis(400));
+        exit(code)
+    }
+
+    fn send_and_exit() -> ! {
         if std::env::var("LYRICS_ISLAND_CMD").as_deref() == Ok("seek") {
             let Some(ms) = std::env::var("LYRICS_ISLAND_POS_MS").ok().and_then(|s| s.parse::<u64>().ok()) else {
                 exit(2);
@@ -167,7 +177,7 @@ mod mac {
             let Some(sym) = symbol(c"MRMediaRemoteSetElapsedTime") else { exit(1) };
             let set_elapsed: SetElapsedTime = unsafe { std::mem::transmute(sym) };
             unsafe { set_elapsed(ms as f64 / 1000.0) };
-            exit(0);
+            exit_after_delivery(0);
         }
         let command = match std::env::var("LYRICS_ISLAND_CMD").as_deref() {
             Ok("play_pause") => 2, // kMRTogglePlayPause
@@ -178,9 +188,7 @@ mod mac {
         let Some(sym) = symbol(c"MRMediaRemoteSendCommand") else { exit(1) };
         let send: SendCommand = unsafe { std::mem::transmute(sym) };
         let ok = unsafe { send(command, std::ptr::null()) };
-        // The command goes out over XPC asynchronously; exiting at once drops it.
-        std::thread::sleep(Duration::from_millis(400));
-        exit(if ok { 0 } else { 1 });
+        exit_after_delivery(if ok { 0 } else { 1 });
     }
 
     #[cfg(test)]
