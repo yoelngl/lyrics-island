@@ -211,7 +211,7 @@ impl App {
 
     fn show_update(&mut self, event_loop: &ActiveEventLoop) {
         if let (Some(ui), Some(u)) = (self.ui.as_mut(), &self.update) {
-            ui.show_update(event_loop, &u.version, u.asset.is_some());
+            ui.show_update(event_loop, &u.version, u.asset.is_some(), &u.notes);
         }
     }
 

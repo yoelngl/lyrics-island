@@ -22,6 +22,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 pub struct Update {
     pub version: String,
     pub page: String,
+    /// The release notes' bullet points as plain text, for the popup's "What's new".
+    pub notes: Vec<String>,
     /// The release file for this install; None (unknown install, other CPU) means the popup offers the page.
     pub asset: Option<Asset>,
 }
@@ -112,8 +114,32 @@ fn check() -> Option<Option<Update>> {
     Some(Some(Update {
         version: tag.trim_start_matches('v').to_owned(),
         page: release["html_url"].as_str()?.to_owned(),
+        notes: notes(release["body"].as_str().unwrap_or_default()),
         asset,
     }))
+}
+
+/// The `- ` bullet points of the release notes (the CHANGELOG section) without Markdown: `**bold**`,
+/// `` `code` `` and `[text](url)` become plain text.
+fn notes(body: &str) -> Vec<String> {
+    body.lines()
+        .filter_map(|l| l.trim().strip_prefix("- "))
+        .map(|l| {
+            let mut out = String::with_capacity(l.len());
+            let mut rest = l;
+            while let Some(i) = rest.find(['*', '`', '[', ']']) {
+                out.push_str(&rest[..i]);
+                let c = rest.as_bytes()[i];
+                rest = &rest[i + 1..];
+                // A link's target goes, its text stays.
+                if c == b']' && rest.starts_with('(') {
+                    rest = rest.find(')').map_or("", |j| &rest[j + 1..]);
+                }
+            }
+            out.push_str(rest);
+            out
+        })
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -303,7 +329,14 @@ fn newer(candidate: &str, current: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{newer, Kind};
+    use super::{newer, notes, Kind};
+
+    #[test]
+    fn notes_are_the_bullets_in_plain_text() {
+        let body = "### Updates\r\n- **Update now** opens [the page](https://x.y/z) for `0.4.2`.\r\n\
+                    Thanks to [@a](https://github.com/a).\n  - Second [link] stays";
+        assert_eq!(notes(body), ["Update now opens the page for 0.4.2.", "Second link stays"]);
+    }
 
     #[test]
     fn compares_numeric_versions() {

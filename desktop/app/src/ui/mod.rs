@@ -219,18 +219,18 @@ impl Ui {
     }
 
     /// Pops up the update window for `version`; `direct` = its release file installs from here.
-    pub fn show_update(&mut self, event_loop: &ActiveEventLoop, version: &str, direct: bool) {
+    pub fn show_update(&mut self, event_loop: &ActiveEventLoop, version: &str, direct: bool, notes: &[String]) {
         if self.popup.as_ref().is_none_or(|p| p.version != version && !p.busy()) {
-            let mut pop = Popup::new(version, direct);
+            let mut pop = Popup::new(version, direct, notes);
             // A download started from Settings keeps showing its progress here.
             if let Some(phase) = &self.settings.update_phase {
                 pop.phase = phase.clone();
             }
             self.popup = Some(pop);
         }
-        if self.upd_s.is_none() {
+        if let (None, Some(pop)) = (&self.upd_s, &self.popup) {
             let scale = self.primary.scale;
-            let (w, h) = ((popup::W as f64 * scale).round() as u32, (popup::H as f64 * scale).round() as u32);
+            let (w, h) = ((popup::W as f64 * scale).round() as u32, (pop.height() as f64 * scale).round() as u32);
             let pos = (
                 self.primary.x + (self.primary.w as i32 - w as i32) / 2,
                 self.primary.y + (self.primary.h as i32 - h as i32) / 3,
@@ -661,7 +661,13 @@ impl Ui {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 let scale = s.window.scale_factor();
-                let b = pop.button_at((s.cursor.x / scale) as f32, (s.cursor.y / scale) as f32);
+                let (x, y) = ((s.cursor.x / scale) as f32, (s.cursor.y / scale) as f32);
+                if pop.notes_toggle_at(x, y) {
+                    pop.notes_open = !pop.notes_open;
+                    s.redraw();
+                    return out;
+                }
+                let b = pop.button_at(x, y);
                 if b.is_none() {
                     let _ = s.window.drag_window();
                 }
@@ -702,12 +708,20 @@ impl Ui {
         if !s.shown || size.width == 0 || size.height == 0 {
             return;
         }
+        let scale = s.window.scale_factor() as f32;
+        // Opening or closing "What's new" changes the height: resize first, draw once Resized arrives.
+        pop.layout_notes(text, scale);
+        let want_h = (pop.height() * scale).round() as u32;
+        if want_h != size.height {
+            let _ = s.window.request_inner_size(PhysicalSize::new(size.width, want_h));
+            return;
+        }
         if s.pixmap.as_ref().is_none_or(|p| p.width() != size.width || p.height() != size.height) {
             s.pixmap = Pixmap::new(size.width, size.height);
         }
         let Some(pm) = s.pixmap.as_mut() else { return };
         pm.fill(Color::TRANSPARENT);
-        pop.render(pm, text, s.window.scale_factor() as f32, light);
+        pop.render(pm, text, scale, light);
         s.presenter.present(&s.window, pm, None);
     }
 

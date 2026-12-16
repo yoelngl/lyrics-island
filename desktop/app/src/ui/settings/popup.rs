@@ -1,16 +1,21 @@
 //! The update popup: a newer version is out, then its download and install with live progress.
 
-use tiny_skia::{FillRule, Mask, Pixmap, Transform};
+use tiny_skia::{FillRule, LineCap, Mask, PathBuilder, Pixmap, Stroke, Transform};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{
-    ctrl_surface, fill_rrect, glass_rim, paint_window_glass, rrect, style, Label, Palette, RectL, Style, Text,
-    CTRL_TEXT, ROW_SUB, R_PILL,
+    ctrl_surface, fill_rrect, glass_rim, paint_of, paint_window_glass, rrect, style, Label, Palette, RectL, Style,
+    Text, CTRL_TEXT, ROW_SUB, R_PILL,
 };
 
-/// Window size in logical px.
+/// Window size in logical px, without the release notes.
 pub const W: f32 = 380.0;
 pub const H: f32 = 196.0;
+/// The "What's new" row under the body text, which opens and closes the release notes.
+const NOTES_Y: f32 = 86.0;
+const NOTES_ROW: f32 = 30.0;
+const NOTE_INDENT: f32 = 14.0;
+const NOTE_GAP: f32 = 4.0;
 const PAD: f32 = 24.0;
 const R_WINDOW: f32 = 22.0;
 const BTN_W: f32 = 132.0;
@@ -74,17 +79,59 @@ pub struct Popup {
     /// The release file installs from here; otherwise Update opens the release page.
     pub direct: bool,
     pub phase: Phase,
-    /// Title, body, status, then one per button.
-    labels: [Label; 5],
+    /// What changed, one plain-language line each; shown under "What's new" once opened.
+    notes: Vec<String>,
+    pub notes_open: bool,
+    /// Height of the opened notes list in logical px, from the last `layout_notes`.
+    notes_h: f32,
+    /// Title, body, status, "What's new", then one per button.
+    labels: [Label; 6],
+    note_labels: Vec<Label>,
 }
 
 impl Popup {
-    pub fn new(version: &str, direct: bool) -> Self {
-        Self { version: version.to_owned(), direct, phase: Phase::Ready, labels: std::array::from_fn(|_| Label::new()) }
+    pub fn new(version: &str, direct: bool, notes: &[String]) -> Self {
+        Self {
+            version: version.to_owned(),
+            direct,
+            phase: Phase::Ready,
+            notes: notes.to_vec(),
+            notes_open: false,
+            notes_h: 0.0,
+            labels: std::array::from_fn(|_| Label::new()),
+            note_labels: notes.iter().map(|_| Label::new()).collect(),
+        }
     }
 
     pub fn busy(&self) -> bool {
         self.phase.busy()
+    }
+
+    /// Window height in logical px: grows by the "What's new" row and, opened, by the notes.
+    pub fn height(&self) -> f32 {
+        if self.notes.is_empty() {
+            return H;
+        }
+        H + NOTES_ROW + if self.notes_open { self.notes_h } else { 0.0 }
+    }
+
+    /// Whether logical `(x, y)` is on the "What's new" row.
+    pub fn notes_toggle_at(&self, x: f32, y: f32) -> bool {
+        !self.notes.is_empty() && RectL::new(PAD - 6.0, NOTES_Y, 150.0, NOTES_ROW - 2.0).contains(x, y)
+    }
+
+    /// Wraps the notes at `scale` so `height` is right before the window is sized and drawn.
+    pub fn layout_notes(&mut self, t: &mut Text, scale: f32) {
+        if !self.notes_open {
+            return;
+        }
+        let w = (W - 2.0 * PAD - NOTE_INDENT) * scale;
+        self.notes_h = NOTE_GAP;
+        for (l, note) in self.note_labels.iter_mut().zip(&self.notes) {
+            l.set(note);
+            l.layout(t, ROW_SUB, scale, w, 0);
+            self.notes_h += l.lines() as f32 * ROW_SUB.line + NOTE_GAP;
+        }
     }
 
     /// Bottom-right buttons, the primary one last.
@@ -103,8 +150,9 @@ impl Popup {
         let b = self.buttons();
         let n = b.len() as f32;
         let x0 = W - PAD - n * BTN_W - (n - 1.0).max(0.0) * BTN_GAP;
+        let y = self.height() - PAD - BTN_H;
         b.iter().enumerate().map(move |(i, &(id, label))| {
-            (id, label, RectL::new(x0 + i as f32 * (BTN_W + BTN_GAP), H - PAD - BTN_H, BTN_W, BTN_H))
+            (id, label, RectL::new(x0 + i as f32 * (BTN_W + BTN_GAP), y, BTN_W, BTN_H))
         })
     }
 
@@ -133,7 +181,7 @@ impl Popup {
         let body = format!("Lyrics Island {} is ready. You have {}.", self.version, env!("CARGO_PKG_VERSION"));
         let status = self.phase.status(self.direct);
         let rects: Vec<_> = self.button_rects().collect();
-        let [title_l, body_l, status_l, b0, b1] = &mut self.labels;
+        let [title_l, body_l, status_l, notes_l, b0, b1] = &mut self.labels;
         title_l.set("Update available");
         title_l.layout(t, TITLE, scale, text_w, 1);
         t.draw(pm, title_l, (PAD * scale, 22.0 * scale), pal.text_primary, clip, None);
@@ -141,15 +189,37 @@ impl Popup {
         body_l.layout(t, ROW_SUB, scale, text_w, 2);
         t.draw(pm, body_l, (PAD * scale, 54.0 * scale), pal.text_secondary, clip, None);
 
-        let mut status_y = 96.0;
+        // Everything below the body moves down by the "What's new" row and the opened notes.
+        let mut dy = 0.0;
+        if !self.notes.is_empty() {
+            notes_l.set("What's new");
+            notes_l.layout(t, CTRL_TEXT, scale, text_w, 1);
+            let ty = NOTES_Y + (NOTES_ROW - CTRL_TEXT.line) / 2.0;
+            t.draw(pm, notes_l, (PAD * scale, (ty * scale).round()), pal.text_primary, clip, None);
+            let (cx, cy) = (PAD * scale + notes_l.width() + 10.0 * scale, (NOTES_Y + NOTES_ROW / 2.0) * scale);
+            draw_chevron(pm, cx, cy, scale, self.notes_open, &pal);
+            dy = NOTES_ROW;
+            if self.notes_open {
+                let mut y = NOTES_Y + NOTES_ROW + NOTE_GAP;
+                for l in &self.note_labels {
+                    let dot = RectL::new(PAD + 2.0, y + ROW_SUB.line / 2.0 - 2.0, 4.0, 4.0).scaled(scale, 0.0);
+                    fill_rrect(pm, dot, 2.0 * scale, pal.text_secondary, None);
+                    t.draw(pm, l, ((PAD + NOTE_INDENT) * scale, (y * scale).round()), pal.text_primary, clip, None);
+                    y += l.lines() as f32 * ROW_SUB.line + NOTE_GAP;
+                }
+                dy += self.notes_h;
+            }
+        }
+
+        let mut status_y = 96.0 + dy;
         if let Some(f) = self.phase.fill() {
-            let track = RectL::new(PAD, 98.0, W - 2.0 * PAD, 6.0).scaled(scale, 0.0);
+            let track = RectL::new(PAD, 98.0 + dy, W - 2.0 * PAD, 6.0).scaled(scale, 0.0);
             fill_rrect(pm, track, 3.0 * scale, pal.seg_track, None);
             if f > 0.0 {
                 let done = RectL { w: (track.w * f).max(track.h), ..track };
                 fill_rrect(pm, done, 3.0 * scale, pal.accent, None);
             }
-            status_y = 112.0;
+            status_y = 112.0 + dy;
         }
         let ink = if matches!(self.phase, Phase::Failed(_)) { pal.error } else { pal.text_secondary };
         status_l.set(&status);
@@ -177,6 +247,24 @@ impl Popup {
     }
 }
 
+/// A small chevron after "What's new": pointing right while closed, down while open.
+fn draw_chevron(pm: &mut Pixmap, cx: f32, cy: f32, scale: f32, open: bool, pal: &Palette) {
+    let (a, b) = (3.0 * scale, 5.5 * scale);
+    let mut pb = PathBuilder::new();
+    if open {
+        pb.move_to(cx - b / 2.0 - 1.0 * scale, cy - a / 2.0);
+        pb.line_to(cx, cy + a / 2.0 + 1.0 * scale);
+        pb.line_to(cx + b / 2.0 + 1.0 * scale, cy - a / 2.0);
+    } else {
+        pb.move_to(cx - a / 2.0, cy - b / 2.0 - 1.0 * scale);
+        pb.line_to(cx + a / 2.0 + 1.0 * scale, cy);
+        pb.line_to(cx - a / 2.0, cy + b / 2.0 + 1.0 * scale);
+    }
+    let Some(path) = pb.finish() else { return };
+    let stroke = Stroke { width: (1.7 * scale).max(1.0), line_cap: LineCap::Round, ..Stroke::default() };
+    pm.stroke_path(&path, &paint_of(pal.text_primary), &stroke, Transform::identity(), None);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,7 +276,7 @@ mod tests {
 
     #[test]
     fn buttons_follow_the_phase() {
-        let mut p = Popup::new("9.9.9", true);
+        let mut p = Popup::new("9.9.9", true, &[]);
         let (x, y) = centre(&p, Btn::Update);
         assert_eq!(p.button_at(x, y), Some(Btn::Update));
         assert_eq!(p.button_at(centre(&p, Btn::Later).0, y), Some(Btn::Later));
@@ -208,5 +296,20 @@ mod tests {
 
         p.phase = Phase::Failed("Download failed".into());
         assert_eq!(p.button_at(x, y), Some(Btn::Update), "Try again");
+    }
+
+    #[test]
+    fn notes_open_below_their_row_and_push_the_buttons_down() {
+        let mut t = Text::new();
+        let mut p = Popup::new("9.9.9", true, &["Clicks beside the island reach the app underneath.".into()]);
+        assert!(!Popup::new("9.9.9", true, &[]).notes_toggle_at(PAD, NOTES_Y + 10.0), "no notes, no row");
+        assert!(p.notes_toggle_at(PAD, NOTES_Y + 10.0));
+        let closed = p.height();
+        let (_, y) = centre(&p, Btn::Update);
+        p.notes_open = true;
+        p.layout_notes(&mut t, 1.0);
+        assert!(p.height() > closed, "the list makes room for itself");
+        let (_, y2) = centre(&p, Btn::Update);
+        assert_eq!(y2 - y, p.height() - closed, "the buttons stay at the bottom");
     }
 }

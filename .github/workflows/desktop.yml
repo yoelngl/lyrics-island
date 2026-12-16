@@ -194,7 +194,7 @@ jobs:
           # The popup waits on the GitHub API, which shared runners sometimes reach slowly.
           for i in $(seq 1 45); do
             sleep 2
-            /tmp/np click-window 380 196 290 154 >> smoke/now-playing.log 2>&1 && break
+            /tmp/np click-window 380 226 290 184 >> smoke/now-playing.log 2>&1 && break
           done
           screencapture -x smoke/4-update-popup.png
           if ! grep -q "^clicked" <(tail -1 smoke/now-playing.log); then
@@ -312,7 +312,7 @@ jobs:
           $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
           $s = ($r.R - $r.L) / 380.0
           "Popup at $($r.L),$($r.T) size $($r.R - $r.L)x$($r.B - $r.T)"
-          [W]::SetCursorPos([int]($r.L + 290 * $s), [int]($r.T + 154 * $s)) | Out-Null
+          [W]::SetCursorPos([int]($r.L + 290 * $s), [int]($r.B - 42 * $s)) | Out-Null
           [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
           Start-Sleep -Milliseconds 700
           Shot '2-update-downloading'
