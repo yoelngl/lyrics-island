@@ -12,10 +12,10 @@ const Y0 = 96;
 /** The script below counts 30 fps beats; the film renders at 60 fps (two frames a beat, frames/film/ at 60 fps). */
 export const FPS = 60;
 const PER_BEAT = FPS / 30;
-/** Beat where the island take (frames/film/0000.png) starts, and where the end card takes over. */
+/** Beat where the island take (frames/film/0000.png) starts, and where the end card takes over (held 4 s). */
 const START = 90;
-const END = START + 1170;
-export const FILM_FRAMES = (END + 70) * PER_BEAT;
+const END = START + 1320;
+export const FILM_FRAMES = (END + 120) * PER_BEAT;
 const DROP_L = 150;
 const DROP_R = 1770;
 const SONGS = ['Never Lost', 'Great Is', 'Washed'];
@@ -23,14 +23,22 @@ const ARTISTS = ['Elevation Worship', 'Elevation Worship', 'Elevation Rhythm'];
 
 // Take frames (i) of the scripted events in export_video_frames.
 const PLAY = 72;
-const GRAB = 270;
-const EXPAND = 500;
-const NEXT = 586;
-const PREV = 776;
-const RESIZE_DOWN = [925, 950];
-const RESIZE_UP = [1005, 1030];
-/** Click on the system's light/dark switch; the island follows (rig.light flips at 1114). */
-const THEME = 1110;
+/** Pause, then play again, on the hover bubble. */
+const PAUSE = 218;
+const RESUME = 244;
+const GRAB = 296;
+const EXPAND = 526;
+const NEXT = 612;
+const PREV = 802;
+/** Seek: press the bar's thumb, drag (to 865), let go. */
+const SEEK_DOWN = 840;
+const SEEK_UP = 868;
+const RESIZE_DOWN = [981, 1006];
+const RESIZE_UP = [1061, 1086];
+/** Click on the system's light/dark switch; the island follows (rig.light flips at 1170). */
+const THEME = 1166;
+/** The card again, now dark; it closes at 1300. */
+const EXPAND_DARK = 1220;
 
 const f0 = (i: number) => frameOf(M, i * PER_BEAT);
 const w = (i: number) => f0(i).pill[2];
@@ -57,6 +65,18 @@ const edge = (i: number): [number, number] => {
 	const p = f0(i).pill;
 	return [canvasX(i) + p[0] + p[2] / 2, Y0 + p[1] + p[3] - 3];
 };
+const bubble = (i: number, k: number): [number, number] => {
+	const b = f0(i).bubbles[k];
+	return [canvasX(i) + b[0], Y0 + b[1]];
+};
+/** Point on the card's progress bar at `frac` of the song. */
+const trackAt = (i: number, frac: number): [number, number] => {
+	const [x0, x1, y] = f0(i).track;
+	const c = f0(i).card;
+	return [canvasX(i) + c[0] + x0 + (x1 - x0) * frac, Y0 + c[1] + y];
+};
+/** The seek's start and end on the bar, read off the take: song position over length. */
+const frac = (i: number) => f0(i).pos / f0(i).len;
 
 const PLAYER = {x: 510, y: 330, w: 900, h: 420};
 /** Centre of the window's play button (text column centre, transport row), measured on a render. */
@@ -65,52 +85,78 @@ const playBtn: [number, number] = [1120, 665];
 const cursorAt = (i: number): [number, number] => {
 	const rest: [number, number] = [1500, 880];
 	if (i < 120) return path(i, [[0, ...rest], [20, ...rest], [62, ...playBtn], [110, ...playBtn], [119, 1480, 860]]);
-	if (i < GRAB) return path(i, [[120, 1480, 860], [160, ...rest], [175, ...rest], [195, ...pillPoint(195)], [GRAB, ...pillPoint(195)]]);
+	if (i < GRAB)
+		return path(i, [
+			[120, 1480, 860],
+			[160, ...rest],
+			[175, ...rest],
+			[195, ...pillPoint(195)],
+			[204, ...pillPoint(195)],
+			[214, ...bubble(214, 1)],
+			[RESUME + 8, ...bubble(214, 1)],
+			[266, ...pillPoint(195)],
+			[GRAB, ...pillPoint(195)],
+		]);
 	// While dragging, the cursor carries the pill: it moves with the anchor; the anchor re-bases on each drop.
 	const c0 = pillPoint(195);
-	const c1: [number, number] = [c0[0] + DROP_L + 0.5 * w(305) - 960, c0[1]];
-	const c2: [number, number] = [c1[0] + DROP_R - w(380) - DROP_L, c0[1]];
-	const c3: [number, number] = [c2[0] + 960 + 0.5 * w(450) - DROP_R, c0[1]];
-	if (i < 305) return [c0[0] + anchorX(i) - 960, c0[1]];
-	if (i < 335) return c1;
-	if (i < 380) return [c1[0] + anchorX(i) - DROP_L, c0[1]];
-	if (i < 410) return c2;
-	if (i < 450) return [c2[0] + anchorX(i) - DROP_R, c0[1]];
-	if (i < 520) return path(i, [[450, ...c3], [470, ...c3], [488, ...pillPoint(488)], [EXPAND, ...pillPoint(488)]]);
-	if (i < 820) return path(i, [[520, ...pillPoint(488)], [570, ...button(560, 2)], [700, ...button(700, 2)], [750, ...button(750, 0)], [800, ...button(800, 0)], [820, ...button(800, 0)]]);
-	const e = edge(900);
-	const row = f0(990).pill[3] - f0(915).pill[3];
+	const c1: [number, number] = [c0[0] + DROP_L + 0.5 * w(331) - 960, c0[1]];
+	const c2: [number, number] = [c1[0] + DROP_R - w(406) - DROP_L, c0[1]];
+	const c3: [number, number] = [c2[0] + 960 + 0.5 * w(476) - DROP_R, c0[1]];
+	if (i < 331) return [c0[0] + anchorX(i) - 960, c0[1]];
+	if (i < 361) return c1;
+	if (i < 406) return [c1[0] + anchorX(i) - DROP_L, c0[1]];
+	if (i < 436) return c2;
+	if (i < 476) return [c2[0] + anchorX(i) - DROP_R, c0[1]];
+	if (i < 546) return path(i, [[476, ...c3], [496, ...c3], [514, ...pillPoint(514)], [EXPAND, ...pillPoint(514)]]);
+	if (i < SEEK_DOWN)
+		return path(i, [
+			[546, ...pillPoint(514)],
+			[596, ...button(586, 2)],
+			[726, ...button(726, 2)],
+			[776, ...button(776, 0)],
+			[826, ...button(826, 0)],
+			[SEEK_DOWN - 4, ...trackAt(SEEK_DOWN, frac(SEEK_DOWN))],
+		]);
+	// The thumb follows the drag; it stays under the cursor until the button is let go.
+	if (i < SEEK_UP) return trackAt(SEEK_DOWN, frac(SEEK_DOWN) + (frac(SEEK_UP) - frac(SEEK_DOWN)) * Math.min(1, ((i - SEEK_DOWN) / 25) ** 2 * (3 - 2 * Math.min(1, (i - SEEK_DOWN) / 25))));
+	const e = edge(956);
+	const row = f0(1046).pill[3] - f0(971).pill[3];
+	const toggle: [number, number] = [togglePos(W, BAR)[0] + 4, togglePos(W, BAR)[1] + 4];
 	return path(i, [
-		[820, ...button(800, 0)],
-		[850, ...rest],
-		[880, ...rest],
-		[915, ...e],
+		[SEEK_UP, ...trackAt(SEEK_DOWN, frac(SEEK_UP))],
+		[876, ...trackAt(SEEK_DOWN, frac(SEEK_UP))],
+		[900, ...rest],
+		[936, ...rest],
+		[971, ...e],
 		[RESIZE_DOWN[0], ...e],
 		[RESIZE_DOWN[1], e[0], e[1] + row],
 		[RESIZE_UP[0], e[0], e[1] + row],
 		[RESIZE_UP[1], ...e],
-		[1045, ...e],
-		[1070, ...rest],
-		[THEME - 6, togglePos(W, BAR)[0] + 4, togglePos(W, BAR)[1] + 4],
-		[1140, togglePos(W, BAR)[0] + 4, togglePos(W, BAR)[1] + 4],
-		[1165, ...rest],
+		[1101, ...e],
+		[1126, ...rest],
+		[THEME - 6, ...toggle],
+		[1192, ...toggle],
+		[1214, ...pillPoint(1214)],
+		[1240, ...pillPoint(1214)],
+		[1290, ...rest],
 	]);
 };
 const cursorKind = (i: number): CursorKind => {
-	if (i >= 250 && i < 470) return i >= GRAB && i < 450 && !(i >= 305 && i < 335) && !(i >= 380 && i < 410) ? 'grabbing' : 'grab';
-	if (i >= 905 && i < 1050) return 'resize';
+	if (i >= 276 && i < 496) return i >= GRAB && i < 476 && !(i >= 331 && i < 361) && !(i >= 406 && i < 436) ? 'grabbing' : 'grab';
+	if (i >= 961 && i < 1106) return 'resize';
 	return 'arrow';
 };
 
 const CAPTIONS: [number, number, string][] = [
 	[4, 78, 'Play a song in your music app'],
 	[82, 192, 'The lyrics show up, word by word'],
-	[195, 262, 'Point at it for controls'],
-	[262, 475, 'Drag it anywhere: left, center or right'],
-	[480, 580, 'Click it to open the card'],
-	[580, 860, 'Skip songs right from the card'],
-	[890, 1075, 'Pull the edge for one or two lines'],
-	[1080, 1168, 'Light, dark, or follows your system'],
+	[195, 288, 'Point at it to play, pause or skip'],
+	[288, 501, 'Drag it anywhere: left, center or right'],
+	[506, 606, 'Click it to open the card'],
+	[606, 834, 'Skip songs right from the card'],
+	[836, 920, 'Drag the bar to jump around the song'],
+	[946, 1131, 'Pull the edge for one or two lines'],
+	[1136, 1318, 'Light, dark, or follows your system'],
 ];
 
 const fmt = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
@@ -121,7 +167,8 @@ const Player: React.FC<{i: number}> = ({i}) => {
 	const k = Math.max(0, SONGS.indexOf(fr.title));
 	const playing = i >= PLAY;
 	const open = interpolate(i, [0, 14], [0, 1], {extrapolateRight: 'clamp', easing: Easing.out(Easing.back(1.4))});
-	const away = interpolate(i, [150, 174], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.in(Easing.cubic)});
+	// Gone fast once the island has the lyrics: a quick wind-up, then it drops away.
+	const away = interpolate(i, [112, 124], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.in(Easing.back(2.2))});
 	if (away >= 1) return null;
 	const press = i >= PLAY && i < PLAY + 5 ? 0.9 : 1;
 	return (
@@ -135,8 +182,8 @@ const Player: React.FC<{i: number}> = ({i}) => {
 				background: '#FFFFFF',
 				borderRadius: 28,
 				boxShadow: '0 30px 80px -30px rgba(16,23,46,.55), 0 0 0 1px rgba(16,23,46,.08)',
-				opacity: open * (1 - away),
-				transform: `translateY(${away * 420}px) scale(${(0.9 + 0.1 * open) * (1 - 0.3 * away)})`,
+				opacity: open * Math.min(1, 1.4 - 1.4 * away),
+				transform: `translateY(${away * 700}px) scale(${(0.9 + 0.1 * open) * (1 - 0.45 * away)}) rotate(${away * -6}deg)`,
 				fontFamily: BODY,
 				color: C.ink,
 				overflow: 'hidden',
@@ -220,7 +267,7 @@ const EndCard: React.FC<{f: number}> = ({f}) => {
 					transform: `translateY(${dy(3)}px)`,
 				}}
 			>
-				github.com/yoelngl/lyrics-island
+				lyrics.yoelngl.com
 			</div>
 		</AbsoluteFill>
 	);
@@ -244,7 +291,9 @@ export const Film: React.FC = () => {
 					{CAPTIONS.map(([from, to, text]) => (
 						<Caption key={text} f={i} from={from} to={to} text={text} x={80} y={H - 170} size={60} />
 					))}
-					{f >= START && <Cursor f={i} x={cx} y={cy} clicks={[PLAY, EXPAND, NEXT, PREV, THEME]} size={1.4} kind={cursorKind(i)} />}
+					{f >= START && (
+						<Cursor f={i} x={cx} y={cy} clicks={[PLAY, PAUSE, RESUME, EXPAND, NEXT, PREV, SEEK_DOWN, THEME, EXPAND_DARK]} size={1.4} kind={cursorKind(i)} />
+					)}
 				</>
 			)}
 			{f < START + 4 && <TitleCard f={f} />}

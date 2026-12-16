@@ -1,5 +1,5 @@
 diff --git a/desktop/app/src/lyrics/mod.rs b/desktop/app/src/lyrics/mod.rs
-index def3d0c..99bf1a5 100644
+index f34fa4d..745cc21 100644
 --- a/desktop/app/src/lyrics/mod.rs
 +++ b/desktop/app/src/lyrics/mod.rs
 @@ -1,6 +1,6 @@
@@ -11,10 +11,10 @@ index def3d0c..99bf1a5 100644
  
  use std::path::{Path, PathBuf};
 diff --git a/desktop/app/src/ui/island.rs b/desktop/app/src/ui/island.rs
-index ab3744d..565fd82 100644
+index 44a8d31..92e61f9 100644
 --- a/desktop/app/src/ui/island.rs
 +++ b/desktop/app/src/ui/island.rs
-@@ -1587,4 +1587,380 @@ mod tests {
+@@ -1599,4 +1599,405 @@ mod tests {
          assert_eq!(isl.hit_at(MENU_W / 2.0, MENU_H - 2.0, true, true, true), None);
          assert_eq!(isl.hit_at(MENU_W + 4.0, first, true, true, true), None);
      }
@@ -105,6 +105,7 @@ index ab3744d..565fd82 100644
 +            /// Seconds for the frosted art drift; `None` follows the frame clock.
 +            clock: Option<f32>,
 +            scrub: Option<f32>,
++            playing: bool,
 +            dir: PathBuf,
 +            meta: Vec<serde_json::Value>,
 +        }
@@ -128,6 +129,7 @@ index ab3744d..565fd82 100644
 +                    font,
 +                    clock: Some(0.0),
 +                    scrub: None,
++                    playing: true,
 +                    dir,
 +                    meta: Vec::new(),
 +                };
@@ -213,7 +215,7 @@ index ab3744d..565fd82 100644
 +                    self.fit(now, true);
 +                }
 +                self.isl.cur.step(now);
-+                self.bars.step(now, true);
++                self.bars.step(now, self.playing);
 +                let Some(out) = out else { return };
 +
 +                self.isl.elapsed.set(&fmt_time(pos));
@@ -226,7 +228,7 @@ index ab3744d..565fd82 100644
 +                    scale: S,
 +                    light: self.light,
 +                    font_pt: self.font,
-+                    playing: true,
++                    playing: self.playing,
 +                    anchor_x: anchor,
 +                    expand_up: false,
 +                    clock: self.clock.unwrap_or(f as f32 / 30.0),
@@ -314,7 +316,8 @@ index ab3744d..565fd82 100644
 +            let songs = [
 +                ("Never Lost", "Elevation Worship", "never-lost.json", 62_000, 77_000),
 +                ("Great Is", "Elevation Worship", "great-is.json", 63_000, 79_000),
-+                ("Washed", "Elevation Rhythm", "washed.json", 48_000, 62_000),
++                // Long enough for the seek in the card, which jumps to the last chorus.
++                ("Washed", "Elevation Rhythm", "washed.json", 48_000, 104_000),
 +            ];
 +            let songs: Vec<Song> = songs
 +                .iter()
@@ -330,42 +333,64 @@ index ab3744d..565fd82 100644
 +            let mut rig = Rig::new(dir, &songs[0], "Lyrics · LastWave", 1, FONT);
 +            rig.light = true;
 +            rig.clock = None;
-+            // In 60 fps frames: Play is pressed at 150; Next on the card at 1180, Previous at 1560, each just before a chorus.
++            // In 60 fps frames: Play is pressed at 150; the bubble pauses it 436..488; Next on the card at 1232,
++            // Previous at 1612, each just before a chorus; the seek drag in the card lets go at 1736.
 +            // On each clip's clock: Great Is joins 9 s in, so its hook ("Great is ...") lands before Previous.
++            const SEEK_FROM: i64 = 1680;
++            const SEEK_TO: i64 = 1736;
++            let washed_len = songs[2].len as f32;
++            // Into the last chorus, just before "Oh hallelujah": 88 s into the song, 41.5 s into the clip.
++            let seek_frac = 41_500.0 / washed_len;
 +            let pos = |i: i64| {
-+                (if i < 1180 {
-+                    ms((i - 150).max(0))
-+                } else if i < 1560 {
-+                    9_000 + ms(i - 1180)
++                (if i < 1232 {
++                    ms((i - 150).max(0) - (i - 436).clamp(0, 52))
++                } else if i < 1612 {
++                    9_000 + ms(i - 1232)
++                } else if i < SEEK_TO {
++                    ms(i - 1612)
 +                } else {
-+                    ms(i - 1560)
++                    (seek_frac * washed_len) as i64 + ms(i - SEEK_TO)
 +                }) as u64
 +            };
++            let from_frac = pos(SEEK_FROM) as f32 / washed_len;
 +            // 60 fps frames; the events below are timed in 30 fps steps (the film's script), so on even frames only.
-+            for g in 0..=2420 {
++            for g in 0..=2720 {
 +                let t = g - 60;
 +                let now = rig.at(g);
 +                let i = if t % 2 == 0 { t / 2 } else { -1 };
 +                match i {
 +                    200 => rig.isl.show_bubbles(true, now),
-+                    305 => rig.isl.align = 0.0,
-+                    380 => rig.isl.align = 1.0,
-+                    450 => rig.isl.align = 0.5,
-+                    490 => rig.isl.show_bubbles(false, now),
-+                    500 => rig.isl.expand(now),
-+                    586 => rig.isl.pressed = Some(Hit::Button(Command::Next)),
-+                    776 => rig.isl.pressed = Some(Hit::Button(Command::Previous)),
-+                    590 | 780 => {
++                    218 | 244 => rig.isl.pressed = Some(Hit::Button(Command::PlayPause)),
++                    222 | 248 => {
 +                        rig.isl.pressed = None;
-+                        rig.set_song(&songs[if i == 590 { 1 } else { 2 }]);
++                        rig.playing = i == 248;
 +                    }
-+                    870 => rig.collapse(now),
-+                    1114 => rig.light = false,
-+                    948 | 1028 => {
-+                        rig.isl.rows = if i == 948 { 2 } else { 1 };
++                    331 => rig.isl.align = 0.0,
++                    406 => rig.isl.align = 1.0,
++                    476 => rig.isl.align = 0.5,
++                    516 => rig.isl.show_bubbles(false, now),
++                    526 | 1220 => rig.isl.expand(now),
++                    612 => rig.isl.pressed = Some(Hit::Button(Command::Next)),
++                    802 => rig.isl.pressed = Some(Hit::Button(Command::Previous)),
++                    616 | 806 => {
++                        rig.isl.pressed = None;
++                        rig.set_song(&songs[if i == 616 { 1 } else { 2 }]);
++                    }
++                    926 | 1300 => rig.collapse(now),
++                    1170 => rig.light = false,
++                    1004 | 1084 => {
++                        rig.isl.rows = if i == 1004 { 2 } else { 1 };
 +                        rig.fit(now, true);
 +                    }
 +                    _ => {}
++                }
++                // Seek: press the bar's thumb, drag it over 50 frames (eased), hold, let go.
++                if (SEEK_FROM..SEEK_TO).contains(&t) {
++                    let k = ((t - SEEK_FROM) as f32 / 50.0).min(1.0);
++                    let k = k * k * (3.0 - 2.0 * k);
++                    rig.scrub = Some(from_frac + (seek_frac - from_frac) * k);
++                } else if t == SEEK_TO {
++                    rig.scrub = None;
 +                }
 +                rig.frame(g, pos(t), (t >= 0).then(|| format!("{t:04}")));
 +            }

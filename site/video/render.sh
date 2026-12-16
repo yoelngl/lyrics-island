@@ -25,9 +25,9 @@ if [[ ${1:-} == frames ]]; then
 fi
 
 npx remotion render src/index.ts Film out/film-raw.mp4 --codec=h264 --crf=14 --muted --concurrency="${CONCURRENCY:-2}"
-# Flat drawn graphics: x264's animation tuning at CRF 22 keeps the 44 s, 60 fps film near 2 MB (looks the same as CRF 12).
+# Flat drawn graphics: x264's animation tuning at CRF 22 keeps the 51 s, 60 fps film near 2 MB (looks the same as CRF 12).
 ffmpeg -y -loglevel error -i out/film-raw.mp4 -an -c:v libx264 -preset veryslow -tune animation -crf "${CRF:-22}" \
 	-pix_fmt yuv420p -r 60 -movflags +faststart "$assets/film.mp4"
-# Poster: the open card mid-chorus (film 21.6 s).
-ffmpeg -y -loglevel error -ss 21.6 -i "$assets/film.mp4" -frames:v 1 -c:v libwebp -quality 80 "$assets/film-poster.webp"
+# Poster: the open card mid-chorus (film 22.5 s).
+ffmpeg -y -loglevel error -ss 22.5 -i "$assets/film.mp4" -frames:v 1 -c:v libwebp -quality 80 "$assets/film-poster.webp"
 ls -l "$assets/film.mp4" "$assets/film-poster.webp"

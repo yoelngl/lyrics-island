@@ -22,8 +22,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/tour.gif" alt="The tour: play a song, the lyrics show up word by word, hover for controls, drag the island left, centre and right, open the card, skip songs, switch between one and two lines, and change the theme" width="720" />
-  <br /><sub><a href="docs/media/tour.mp4">Watch the full-quality video</a> (44 s)</sub>
+  <img src="docs/media/tour.gif" alt="The tour: play a song, the lyrics show up word by word, pause and play from the hover buttons, drag the island left, centre and right, open the card, skip songs, drag the progress bar to jump ahead, switch between one and two lines, and change the theme" width="720" />
+  <br /><sub><a href="docs/media/tour.mp4">Watch the full-quality video</a> (51 s)</sub>
 </p>
 
 ## Highlights
