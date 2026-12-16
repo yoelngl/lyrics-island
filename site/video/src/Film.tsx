@@ -45,11 +45,11 @@ const w = (i: number) => f0(i).pill[2];
 /** Screen x of the pill's fixed point (its anchor): centre, left edge or right edge, by its screen third. */
 const anchorX = (i: number) => {
 	if (i < GRAB) return 960;
-	if (i < 305) return keys(i, [[GRAB, 960], [305, DROP_L + 0.5 * w(305)]]);
-	if (i < 335) return DROP_L;
-	if (i < 380) return keys(i, [[335, DROP_L], [380, DROP_R - w(380)]]);
-	if (i < 410) return DROP_R;
-	if (i < 450) return keys(i, [[410, DROP_R], [450, 960 + 0.5 * w(450)]]);
+	if (i < 331) return keys(i, [[GRAB, 960], [331, DROP_L + 0.5 * w(331)]]);
+	if (i < 361) return DROP_L;
+	if (i < 406) return keys(i, [[361, DROP_L], [406, DROP_R - w(406)]]);
+	if (i < 436) return DROP_R;
+	if (i < 476) return keys(i, [[436, DROP_R], [476, 960 + 0.5 * w(476)]]);
 	return 960;
 };
 const canvasX = (i: number) => anchorX(i) - f0(i).anchor;
@@ -144,6 +144,8 @@ const cursorAt = (i: number): [number, number] => {
 const cursorKind = (i: number): CursorKind => {
 	if (i >= 276 && i < 496) return i >= GRAB && i < 476 && !(i >= 331 && i < 361) && !(i >= 406 && i < 436) ? 'grabbing' : 'grab';
 	if (i >= 961 && i < 1106) return 'resize';
+	// Holding the bar's thumb for the whole seek drag.
+	if (i >= SEEK_DOWN && i < SEEK_UP + 4) return 'pointer';
 	return 'arrow';
 };
 
@@ -232,8 +234,8 @@ const SungWord: React.FC<{text: string; p: number}> = ({text, p}) => (
 
 const TitleCard: React.FC<{f: number}> = ({f}) => {
 	const lift = keys(f, [[70, 0], [92, -H]]);
-	const p1 = interpolate(f, [16, 40], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
-	const p2 = interpolate(f, [40, 64], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
+	const p1 = interpolate(f, [8, 18], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
+	const p2 = interpolate(f, [18, 28], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
 	const pop = interpolate(f, [0, 12], [0.85, 1], {extrapolateRight: 'clamp', easing: Easing.out(Easing.back(2))});
 	return (
 		<AbsoluteFill style={{background: C.cream, transform: `translateY(${lift}px)`, alignItems: 'center', justifyContent: 'center', flexDirection: 'column'}}>

@@ -118,10 +118,31 @@ const Toggle: React.FC<{x: number; y: number; r: number; night: number}> = ({x, 
 /** Top-bar toggle centre for a frame of width `w` and bar height `bar`. */
 export const togglePos = (w: number, bar: number): [number, number] => [w - bar * 1.6, bar / 2];
 
-/** The app's cursors: open hand over the movable pill, closed hand while it moves, up-down arrows on its resize edge. */
-export type CursorKind = 'arrow' | 'grab' | 'grabbing' | 'resize';
+/** The app's cursors: open hand over the movable pill, closed hand while it moves, up-down arrows on its resize edge;
+ * the pointing hand over anything clicked (also shown on its own around every click). */
+export type CursorKind = 'arrow' | 'pointer' | 'grab' | 'grabbing' | 'resize';
 const HAND_PALM = 'M9 20 Q9 14 13 14 L29 14 Q33 14 33 20 L33 30 Q33 40 23 40 L19 40 Q12 40 9 33 Z';
-const Glyph: React.FC<{kind: Exclude<CursorKind, 'arrow'>; x: number; y: number; size: number}> = ({kind, x, y, size}) => {
+/** Pointing hand, its fingertip at `x, y`; `s` scales it about the fingertip (the press). */
+const Pointer: React.FC<{x: number; y: number; size: number; s: number}> = ({x, y, size, s}) => {
+	const stroke = {fill: C.ink, stroke: C.cream, strokeWidth: 2.5, strokeLinejoin: 'round' as const};
+	return (
+		<svg
+			width={36 * size}
+			height={48 * size}
+			viewBox="0 0 36 48"
+			style={{position: 'absolute', left: x - 16 * size, top: y - 2 * size, transform: `scale(${s})`, transformOrigin: `${16 * size}px ${2 * size}px`}}
+		>
+			<rect x={3} y={24} width={7} height={13} rx={3.5} transform="rotate(-35 6.5 30)" {...stroke} />
+			<path d="M8 25 Q8 21 12 21 L29 21 Q33 21 33 26 L33 34 Q33 46 22 46 L19 46 Q10 46 8 37 Z" {...stroke} />
+			{[[19, 17, 12], [24.5, 18, 11], [29, 20, 9]].map(([fx, fy, fh]) => (
+				<rect key={fx} x={fx} y={fy} width={6} height={fh} rx={3} {...stroke} />
+			))}
+			<rect x={12} y={2} width={8} height={27} rx={4} {...stroke} />
+		</svg>
+	);
+};
+
+const Glyph: React.FC<{kind: Exclude<CursorKind, 'arrow' | 'pointer'>; x: number; y: number; size: number}> = ({kind, x, y, size}) => {
 	const stroke = {fill: C.ink, stroke: C.cream, strokeWidth: 2.5, strokeLinejoin: 'round' as const};
 	return (
 		<svg width={42 * size} height={46 * size} viewBox="0 0 42 46" style={{position: 'absolute', left: x - 21 * size, top: y - 23 * size}}>
@@ -140,12 +161,18 @@ const Glyph: React.FC<{kind: Exclude<CursorKind, 'arrow'>; x: number; y: number;
 	);
 };
 
-/** Pointer with a click ring after each frame in `clicks`; `x, y` is the tip (or the hand's centre). */
+/** Pointer with a click ring after each frame in `clicks`; `x, y` is the tip (or the hand's centre). Around each click
+ * the arrow turns into the pointing hand, which pops in, dips on the press and springs back. */
 export const Cursor: React.FC<{f: number; x: number; y: number; clicks: number[]; size?: number; kind?: CursorKind}> = ({f, x, y, clicks, size = 1, kind = 'arrow'}) => {
-	if (kind !== 'arrow') return <Glyph kind={kind} x={x} y={y} size={size} />;
+	if (kind !== 'arrow' && kind !== 'pointer') return <Glyph kind={kind} x={x} y={y} size={size} />;
 	const c = clicks.find((k) => f >= k && f < k + 14);
 	const p = c === undefined ? 1 : (f - c) / 14;
-	const press = c !== undefined && f - c < 4 ? 0.9 : 1;
+	const near = clicks.find((k) => f >= k - 10 && f < k + 16);
+	const hand = kind === 'pointer' || near !== undefined;
+	// Pop in over 3 frames, dip to 0.82 on the press, then a small spring back.
+	const appear = near === undefined ? 1 : interpolate(f, [near - 10, near - 7], [0.7, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.back(3))});
+	const d = c === undefined ? 99 : f - c;
+	const press = d < 3 ? interpolate(d, [0, 2], [1, 0.82], {extrapolateRight: 'clamp'}) : d < 12 ? 0.82 + 0.18 * interpolate(d, [3, 11], [0, 1], {extrapolateRight: 'clamp', easing: Easing.out(Easing.back(4))}) : 1;
 	return (
 		<>
 			{c !== undefined && (
@@ -163,14 +190,18 @@ export const Cursor: React.FC<{f: number; x: number; y: number; clicks: number[]
 					}}
 				/>
 			)}
-			<svg
-				width={30 * size}
-				height={44 * size}
-				viewBox="0 0 30 44"
-				style={{position: 'absolute', left: x - 3 * size, top: y - 2 * size, transform: `scale(${press})`, transformOrigin: '3px 2px'}}
-			>
-				<path d="M3 2 L3 34 L11 27 L16.5 40 L22 37.5 L16.5 25 L27 25 Z" fill={C.ink} stroke={C.cream} strokeWidth={2.5} strokeLinejoin="round" />
-			</svg>
+			{hand ? (
+				<Pointer x={x} y={y} size={size} s={appear * press} />
+			) : (
+				<svg
+					width={30 * size}
+					height={44 * size}
+					viewBox="0 0 30 44"
+					style={{position: 'absolute', left: x - 3 * size, top: y - 2 * size, transform: `scale(${press})`, transformOrigin: '3px 2px'}}
+				>
+					<path d="M3 2 L3 34 L11 27 L16.5 40 L22 37.5 L16.5 25 L27 25 Z" fill={C.ink} stroke={C.cream} strokeWidth={2.5} strokeLinejoin="round" />
+				</svg>
+			)}
 		</>
 	);
 };
