@@ -13,3 +13,10 @@
 - [Download (latest release)](https://github.com/yoelngl/lyrics-island/releases/latest)
 - [Source code](https://github.com/yoelngl/lyrics-island)
 - [Report a problem](https://github.com/yoelngl/lyrics-island/issues)
+- [Indonesian page](https://lyrics.yoelngl.com/id/)
+
+## Guides
+
+- [Spotify lyrics on your desktop](https://lyrics.yoelngl.com/spotify-lyrics-on-desktop/): see Spotify's lyrics floating over any window on Windows, Mac and Linux.
+- [YouTube Music lyrics on PC](https://lyrics.yoelngl.com/youtube-music-lyrics-on-pc/): synced YouTube Music lyrics while you work, in the browser or a desktop app.
+- [Synced lyrics on Linux](https://lyrics.yoelngl.com/synced-lyrics-on-linux/): lyrics for Spotify, YouTube Music in the browser and other players on any distro.
