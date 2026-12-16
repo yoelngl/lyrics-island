@@ -22,5 +22,25 @@ if [[ -n ${SITE_URL:-} ]]; then
 	printf 'Sitemap: %ssitemap.xml\n' "$url" >> dist/robots.txt
 fi
 npx --yes html-minifier-terser@7 --collapse-whitespace --conservative-collapse --remove-comments --minify-js true -o dist/index.html "$html"
+# Content Security Policy, with the hash of the inline theme script as minified; nginx adds frame-ancestors (meta can't).
+# Outside: lyrics (clashgram.org), covers (mzstatic.com), the latest release (api.github.com).
+node -e '
+const fs = require("fs"), crypto = require("crypto"), f = process.argv[1];
+let html = fs.readFileSync(f, "utf8");
+const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+	.map((m) => `'"'"'sha256-${crypto.createHash("sha256").update(m[1]).digest("base64")}'"'"'`);
+const csp = [
+	"default-src '"'"'self'"'"'",
+	`script-src '"'"'self'"'"' ${hashes.join(" ")}`,
+	"style-src '"'"'self'"'"' '"'"'unsafe-inline'"'"'",
+	"img-src '"'"'self'"'"' data: https://*.mzstatic.com",
+	"connect-src '"'"'self'"'"' https://api.github.com https://clashgram.org",
+	"object-src '"'"'none'"'"'",
+	"base-uri '"'"'self'"'"'",
+	"form-action '"'"'self'"'"'",
+].join("; ");
+html = html.replace(/<meta charset="utf-8">/, (m) => `${m} <meta http-equiv="Content-Security-Policy" content="${csp}">`);
+fs.writeFileSync(f, html);
+' dist/index.html
 wc -c index.html styles.css main.js | sed 's/^/source /'
 wc -c dist/index.html dist/styles.css dist/main.js | sed 's/^/dist   /'
