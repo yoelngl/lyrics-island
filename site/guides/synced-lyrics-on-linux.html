@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synced Lyrics on Linux for Spotify and Any Player</title>
+<meta name="description" content="Get synced lyrics on Linux for Spotify, YouTube Music in the browser and other players. Install on Ubuntu, Fedora, Arch or any distro. Free, no account.">
+<link rel="canonical" href="https://lyrics.yoelngl.com/synced-lyrics-on-linux/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Synced Lyrics on Linux for Spotify and Any Player">
+<meta property="og:description" content="Get synced lyrics on Linux for Spotify, YouTube Music in the browser and other players. Install on Ubuntu, Fedora, Arch or any distro. Free, no account.">
+<meta property="og:url" content="https://lyrics.yoelngl.com/synced-lyrics-on-linux/">
+<meta property="og:image" content="https://lyrics.yoelngl.com/assets/film-poster.webp">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
+<link rel="stylesheet" href="/guides/guide.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {"@type": "Question", "name": "Which players work?", "acceptedAnswer": {"@type": "Answer", "text": "Any player that shows up in your system's media controls: Spotify, YouTube Music and SoundCloud in the browser, and most desktop music players."}},
+    {"@type": "Question", "name": "Does it work on Wayland?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. On Wayland it runs through XWayland by default so the island can sit anywhere on screen, and the hotkeys work too."}},
+    {"@type": "Question", "name": "I can't see the tray icon on GNOME. Why?", "acceptedAnswer": {"@type": "Answer", "text": "GNOME hides tray icons by default. Install the AppIndicator extension and the icon appears."}},
+    {"@type": "Question", "name": "Which Linux versions are supported?", "acceptedAnswer": {"@type": "Answer", "text": "The packages need glibc 2.35 and OpenSSL 3 or newer, which means Ubuntu 22.04, Debian 12, Fedora 36 and later."}}
+  ]
+}
+</script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/logo-192.webp" width="36" height="36" alt="">Lyrics Island</a>
+</header>
+<main>
+<h1>Synced lyrics on Linux, for any player</h1>
+<p class="lead">Lyrics Island shows time-synced lyrics for whatever you are playing on Linux, in a small floating pill on top of your windows. It works with Spotify, YouTube Music in the browser and most other players.</p>
+
+<h2>What you get</h2>
+<ul>
+  <li>Lyrics that follow the song, in an "island" you can drag anywhere. It remembers where you put it.</li>
+  <li>A word-by-word karaoke highlight when the lyrics have word timing.</li>
+  <li>Lyrics from eleven free lyrics libraries, such as LRCLIB, NetEase and QQ Music, or from your own <code>.lrc</code> files.</li>
+  <li>Click the island for a card with album art, nearby lines, a seek bar and buttons.</li>
+  <li>Free and open source, no account, no ads. It updates itself.</li>
+</ul>
+
+<h2>How it finds your music</h2>
+<p>Linux has a shared set of media controls (called MPRIS) that players and browsers use to say what is playing. Lyrics Island listens to them. So if a player shows up in your desktop's media controls, Lyrics Island can follow it. That includes Spotify, YouTube Music or SoundCloud in Firefox or Chrome, and most desktop music players.</p>
+
+<figure>
+  <img src="/assets/film-poster.webp" width="1920" height="1080" loading="lazy" alt="The Lyrics Island card open on a desktop, showing the song's artwork, the lyric line being sung and playback buttons">
+  <figcaption>The island floats on top of your other windows.</figcaption>
+</figure>
+
+<h2>How to set it up</h2>
+<ol>
+  <li>Go to the <a href="/#download">download section</a> and pick the file for your distro.</li>
+  <li>Install it with one command in a terminal, from the folder you downloaded it to:
+    <ul>
+      <li>Debian, Ubuntu, Mint: <code>sudo apt install ./lyrics-island_*.deb</code></li>
+      <li>Fedora, openSUSE: <code>sudo dnf install ./lyrics-island-*.rpm</code></li>
+      <li>Arch, Manjaro, EndeavourOS: <code>sudo pacman -U lyrics-island-*.pkg.tar.zst</code></li>
+      <li>Any other distro: use the AppImage. Run <code>chmod +x</code> on it, then open it.</li>
+    </ul>
+  </li>
+  <li>Open Lyrics Island from your app menu and play a song.</li>
+  <li>Drag the island where you like it. From now on it starts by itself when you log in.</li>
+</ol>
+
+<h2>Tips</h2>
+<ul>
+  <li>On GNOME, install the AppIndicator extension to see the tray icon. The tray menu has Settings, Theme, Player and more.</li>
+  <li>If two players are open, choose one under <strong>Player</strong> in the tray menu.</li>
+  <li>Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> to show or hide the island, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> for click-through.</li>
+  <li>Got your own lyrics files? Add their folder in <strong>Settings</strong>. Name them <code>Artist - Title.lrc</code>.</li>
+  <li>Using GNOME and like tinkering? The project also has a GNOME Shell extension version. See the GitHub page for how to install it.</li>
+</ul>
+
+<h2>Questions</h2>
+<details>
+  <summary>Which players work?</summary>
+  <p>Any player that shows up in your system's media controls: Spotify, YouTube Music and SoundCloud in the browser, and most desktop music players.</p>
+</details>
+<details>
+  <summary>Does it work on Wayland?</summary>
+  <p>Yes. On Wayland it runs through XWayland by default so the island can sit anywhere on screen, and the hotkeys work too.</p>
+</details>
+<details>
+  <summary>I can't see the tray icon on GNOME. Why?</summary>
+  <p>GNOME hides tray icons by default. Install the AppIndicator extension and the icon appears.</p>
+</details>
+<details>
+  <summary>Which Linux versions are supported?</summary>
+  <p>The packages need glibc 2.35 and OpenSSL 3 or newer, which means Ubuntu 22.04, Debian 12, Fedora 36 and later.</p>
+</details>
+
+<h2>Get Lyrics Island</h2>
+<p>Free .deb, .rpm, Arch and AppImage downloads are ready.</p>
+<a class="cta" href="/#download">Download Lyrics Island</a>
+</main>
+<footer class="foot">
+  <ul>
+    <li><a href="/spotify-lyrics-on-desktop/">Spotify lyrics on your desktop</a></li>
+    <li><a href="/youtube-music-lyrics-on-pc/">YouTube Music lyrics on a PC</a></li>
+    <li><a href="/">Lyrics Island home</a></li>
+    <li><a href="https://github.com/yoelngl/lyrics-island">Source code on GitHub</a></li>
+  </ul>
+</footer>
+</body>
+</html>

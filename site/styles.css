@@ -419,6 +419,8 @@ details:not(.more) { border-bottom: 1px solid var(--line); }
 .made svg { width: 1em; height: 1em; vertical-align: -.12em; fill: var(--sunset); }
 .credits { width: var(--wrap); margin: 4px auto 0; }
 .credits p { color: #A9B3CF; font-size: 14px; margin: 4px 0; max-width: 72ch; }
+.guides { width: var(--wrap); margin: 12px auto 0; display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.guides a { display: inline-block; font-size: 14px; padding: 12px 0; } /* 44px tall tap rows */
 .foot a { color: #F3F1EA; }
 .foot a:focus-visible { outline-color: #6CB2FF; }
 .wordmark { margin: 36px 0 -.2em; text-align: center; white-space: nowrap; font: 800 clamp(60px, 16vw, 250px)/1 var(--display); letter-spacing: -.04em; color: #1B2547; user-select: none; }

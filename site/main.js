@@ -14,13 +14,10 @@ const ASSETS = {
 };
 const OS = { windows: { asset: "win", label: "Windows" }, mac: { asset: "mac", label: "Mac" }, linux: { asset: "deb", label: "Linux" } };
 
-// Language: the page is written in English; Indonesian replaces it from the tables below. Chosen with the EN/ID
-// switch (remembered), else the browser's language. Switching reloads, so every part of the page (headings split
-// into sung words, the demo, the download states) starts out in one language.
-const LANG = (() => {
-  try { const l = localStorage.getItem("lang"); if (l === "en" || l === "id") return l; } catch {}
-  return /^id\b/i.test(navigator.language) ? "id" : "en";
-})();
+// Language: English at /, Indonesian at /id/, which build.sh prerenders from this page with the tables below (applying
+// them again here is harmless, and translates the source page in local previews). The EN/ID switch remembers the
+// choice and opens the other page; the inline script in <head> sends / on to /id/ for those who chose or speak it.
+const LANG = document.documentElement.lang === "id" || location.pathname.startsWith("/id/") ? "id" : "en";
 const tr = (en, id) => (LANG === "id" ? id : en);
 const HEART = '<svg viewBox="0 0 24 24" role="img" aria-label="cinta"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35Z"/></svg>';
 const GH = "https://github.com/yoelngl";
@@ -38,7 +35,7 @@ const ID_TEXT = [
   [".cta .btn[href='#tour']", "Tonton turnya"],
   [".fine", "Gratis · Windows, Mac, dan Linux · Tanpa daftar"],
   [".stage-hint", "Gelembung di atas bekerja seperti aplikasinya: arahkan kursor untuk tombol, klik untuk membuka, seret ke mana saja di halaman ini, atau tarik tepi bawahnya untuk baris kedua."],
-  ["#tour-h", "Lihat dalam 40 detik"],
+  ["#tour-h", "Highlight aplikasi"],
   ["#film-play", '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Putar tur'],
   ["#players-h", "Cocok dengan pemutarmu"],
   [".players-note", "dan sebagian besar aplikasi musik dan browser lain di Windows dan Linux. Di Mac, bisa dipakai dengan Spotify dan Apple Music."],
@@ -76,6 +73,9 @@ const ID_TEXT = [
   [".made", `Dibuat dengan ${HEART} oleh <a href="${GH}" rel="noopener">yoelngl</a>`],
   [".credits p:nth-child(1)", "Lirik berkat perpustakaan lirik gratis LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave, dan lrc mux."],
   [".credits p:nth-child(2)", "Lagu di tur: Never Lost dan Great Is oleh Elevation Worship, Washed oleh Elevation Rhythm. Lirik dari LastWave."],
+  [".guides a[href='/spotify-lyrics-on-desktop/']", "Lirik Spotify di desktop (bahasa Inggris)"],
+  [".guides a[href='/youtube-music-lyrics-on-pc/']", "Lirik YouTube Music di PC (bahasa Inggris)"],
+  [".guides a[href='/synced-lyrics-on-linux/']", "Lirik sinkron di Linux (bahasa Inggris)"],
 ];
 const ID_ATTR = [
   [".nav nav", "aria-label", "Bagian"],
@@ -97,6 +97,7 @@ const ID_ATTR = [
   ["#card", "aria-label", "Kartu demo terbuka. Tekan Escape untuk menutup."],
   ["#track", "aria-label", "Posisi lagu"],
   ["#film", "aria-label", "Tur singkat Lyrics Island"],
+  [".guides", "aria-label", "Panduan"],
 ];
 
 function initLang() {
@@ -106,7 +107,7 @@ function initLang() {
     b.addEventListener("click", () => {
       if (b.dataset.lang === LANG) return;
       try { localStorage.setItem("lang", b.dataset.lang); } catch {}
-      location.reload();
+      location.href = b.dataset.lang === "id" ? "/id/" : "/";
     });
   });
   if (LANG !== "id") return;

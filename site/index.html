@@ -62,6 +62,8 @@
 <script>
   // Apply the saved theme before first paint so the page never flashes the wrong colours.
   try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+  // Indonesian readers go to /id/ before anything paints: their saved choice, else the browser's language.
+  try { const l = localStorage.getItem("lang"); if (location.pathname === "/" && (l === "id" || (!l && /^id\b/i.test(navigator.language)))) location.replace("/id/"); } catch {}
 </script>
 <link rel="stylesheet" href="styles.css">
 <script src="vendor/gsap.min.js" defer></script>
@@ -174,7 +176,7 @@
   </section>
 
   <section class="tour" id="tour" aria-labelledby="tour-h">
-    <h2 id="tour-h" class="sing">See it in 40 seconds</h2>
+    <h2 id="tour-h" class="sing">App highlights</h2>
     <figure class="film">
       <video id="film" preload="none" playsinline width="1920" height="1080" poster="assets/film-poster.webp" aria-label="A short tour of Lyrics Island">
         <source src="assets/film.mp4" type="video/mp4">
@@ -286,6 +288,11 @@
     <p>Lyrics thanks to the free lyrics libraries LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave and lrc mux.</p>
     <p>Songs in the tour: Never Lost and Great Is by Elevation Worship, Washed by Elevation Rhythm. Lyrics from LastWave.</p>
   </div>
+  <nav class="guides" aria-label="Guides">
+    <a href="/spotify-lyrics-on-desktop/">Spotify lyrics on your desktop</a>
+    <a href="/youtube-music-lyrics-on-pc/">YouTube Music lyrics on PC</a>
+    <a href="/synced-lyrics-on-linux/">Synced lyrics on Linux</a>
+  </nav>
   <p class="wordmark" aria-hidden="true">lyrics island</p>
 </footer>
 </body>
