@@ -30,7 +30,7 @@ if [[ -n ${SITE_URL:-} ]]; then
 	url="${SITE_URL%/}/"
 	html=$(mktemp)
 	alt="<link rel=\"alternate\" hreflang=\"en\" href=\"${url}\">\n<link rel=\"alternate\" hreflang=\"id\" href=\"${url}id/\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"${url}\">"
-	sed -e "s|content=\"assets/film-poster.webp\"|content=\"${url}assets/film-poster.webp\"|" \
+	sed -e "s|content=\"assets/film-poster.webp?v=2\"|content=\"${url}assets/film-poster.webp?v=2\"|" \
 		-e "s|</title>|</title>\n<link rel=\"canonical\" href=\"${url}\">\n<meta property=\"og:url\" content=\"${url}\">\n${alt}|" index.html > "$html"
 	# Indonesian page: linkedom from a throwaway npm prefix (kept out of the repo).
 	dom=$(mktemp -d)
