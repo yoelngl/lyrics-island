@@ -63,8 +63,8 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v4: entries from before the hanzi filter may hold QQ's "no lyrics" placeholder.
-        let key = format!("v4\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v5: v4 entries of Chinese songs with English names may hold only their non-Chinese lines.
+        let key = format!("v5\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     if let Some(hit) = cache.as_deref().and_then(read_cache) {
@@ -269,12 +269,19 @@ fn walk(providers: &[Provider], q: &Query, cancelled: impl Fn() -> bool) -> Opti
 }
 
 /// For a song whose title, artist and album have no hanzi, drops Chinese lines: QQ / Netease / KuGou add the
-/// artist's Chinese name and answer songs they lack with "此歌曲为没有填词的纯音乐，请您欣赏". None when nothing is left.
+/// artist's Chinese name and answer songs they lack with "此歌曲为没有填词的纯音乐，请您欣赏". Lyrics that are at least
+/// a third Chinese stay whole: any Chinese song under an English or pinyin name, bilingual lyrics with a translation
+/// line under each Chinese one included; added credits are only a few lines. None when nothing is left.
 fn without_hanzi(q: &Query, lines: Vec<Line>) -> Option<Vec<Line>> {
     if [q.title, q.artist, q.album].iter().any(|s| has_han(s)) {
         return Some(lines);
     }
-    let kept: Vec<Line> = lines.into_iter().filter(|l| !is_chinese(&l.text)).collect();
+    let placeholder = |t: &str| t.contains("纯音乐") || t.contains("純音樂");
+    let lines: Vec<Line> = lines.into_iter().filter(|l| !placeholder(&l.text)).collect();
+    let sung = lines.iter().filter(|l| !l.text.trim().is_empty());
+    let (chinese, total) = sung.fold((0, 0), |(c, t), l| (c + is_chinese(&l.text) as usize, t + 1));
+    let kept: Vec<Line> =
+        if chinese * 3 >= total { lines } else { lines.into_iter().filter(|l| !is_chinese(&l.text)).collect() };
     kept.iter().any(|l| !l.text.is_empty()).then_some(kept)
 }
 
@@ -443,14 +450,24 @@ mod tests {
         let west = Query { title: "Time", artist: "Hans Zimmer", first: "Hans Zimmer", album: "", dur: 275 };
         // QQ's placeholder for songs it has no lyrics for: nothing left, so the next source / the title shows.
         assert!(without_hanzi(&west, vec![l("此歌曲为没有填词的纯音乐，请您欣赏")]).is_none());
-        let kept = without_hanzi(&west, vec![l("Michael Bublé (麦可·布雷)"), l("Everywhere you go"), l("")]).unwrap();
-        assert_eq!(kept.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Everywhere you go", ""]);
+        // The artist's Chinese name, added as a credit line to an English song, goes.
+        let lines = ["Michael Bublé (麦可·布雷)", "It's beginning to look", "a lot like Christmas", "Everywhere you go", ""];
+        let kept = without_hanzi(&west, lines.map(l).to_vec()).unwrap();
+        assert_eq!(kept.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), &lines[1..]);
         // Japanese and Korean lines keep their kanji / hanja.
         assert_eq!(without_hanzi(&west, vec![l("夢ならばどれほどよかったでしょう")]).unwrap().len(), 1);
         assert_eq!(without_hanzi(&west, vec![l("사랑 愛")]).unwrap().len(), 1);
         // A Chinese song keeps everything.
         let cn = Query { title: "晴天", artist: "周杰倫", first: "周杰倫", album: "", dur: 269 };
         assert_eq!(without_hanzi(&cn, vec![l("故事的小黄花")]).unwrap().len(), 1);
+        // ...also under an English name: Chinese lines are then the song itself, not added credits.
+        let en = Query { title: "Unbreakable Love", artist: "Eric Chou", first: "Eric Chou", album: "", dur: 260 };
+        let song = vec![l("親愛的你躲在哪裡發呆"), l("有甚麼心事還無法釋懷"), l("Woo oh ah"), l("")];
+        assert_eq!(without_hanzi(&en, song).unwrap().len(), 4);
+        // Bilingual lyrics: a translation under each Chinese line.
+        let both =
+            vec![l("故事的小黄花"), l("The little yellow flower of the story"), l("从出生那年就飘着"), l("Drifting since birth")];
+        assert_eq!(without_hanzi(&en, both).unwrap().len(), 4);
     }
 
     #[test]

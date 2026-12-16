@@ -4,10 +4,11 @@ Changes to the Lyrics Island desktop app. Each release on GitHub uses its sectio
 
 ## [0.4.2] - 2026-12-16
 
-### macOS
-- Play/pause, next, previous and seeking from the island and the card now reach the player (Apple Music, Spotify, YouTube in a browser, …); before, they were often lost.
-- Clicks beside the island and the open card go to the app underneath instead of being blocked by the island's window.
-- The playback bubbles hide as soon as the pointer leaves the island.
+- On Mac, play, pause, next and previous work again, and so does jumping to another part of the song.
+- On Mac, you can click things right next to the lyrics; the lyrics no longer get in the way.
+- The playback buttons under the lyrics go away as soon as you move the mouse off them.
+- Chinese songs listed under an English name (like Eric Chou's "Unbreakable Love") show their lyrics again, also when the lyrics come with a translation.
+- The update window now has "What's new": click it to see what changed, like this list.
 
 Thanks to [@felixcary](https://github.com/felixcary) for these fixes ([#1](https://github.com/yoelngl/lyrics-island/pull/1)).
 
