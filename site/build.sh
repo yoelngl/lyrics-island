@@ -8,7 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf dist
 mkdir -p dist
-cp -r assets vendor llms.txt dist/
+# google*.html, BingSiteAuth.xml and the IndexNow key (<32 hex>.txt): search engine ownership files; they must stay online.
+cp -r assets vendor llms.txt google*.html BingSiteAuth.xml [0-9a-f]*.txt dist/
 npx --yes esbuild@0.25 main.js --minify --target=es2022 --outfile=dist/main.js --log-level=warning
 npx --yes esbuild@0.25 styles.css --minify --outfile=dist/styles.css --log-level=warning
 html=index.html
