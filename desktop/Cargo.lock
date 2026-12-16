@@ -1451,6 +1451,7 @@ name = "lyrics-island"
 version = "0.4.1"
 dependencies = [
  "base64",
+ "block2 0.6.2",
  "cosmic-text",
  "dirs",
  "global-hotkey",

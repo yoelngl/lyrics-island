@@ -178,6 +178,8 @@ mod mac {
         let Some(sym) = symbol(c"MRMediaRemoteSendCommand") else { exit(1) };
         let send: SendCommand = unsafe { std::mem::transmute(sym) };
         let ok = unsafe { send(command, std::ptr::null()) };
+        // The command goes out over XPC asynchronously; exiting at once drops it.
+        std::thread::sleep(Duration::from_millis(400));
         exit(if ok { 0 } else { 1 });
     }
 

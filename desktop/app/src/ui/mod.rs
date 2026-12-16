@@ -1433,7 +1433,9 @@ impl Surface {
         // Wayland can't unmap (winit's set_visible is a no-op), so a hidden overlay must take no input.
         #[cfg(target_os = "linux")]
         self.presenter.set_input_rect(if self.want { rect } else { Some((0, 0, 0, 0)) }, scale, click_through);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        self.presenter.set_input_rect(rect, scale, click_through);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = self.window.set_cursor_hittest(!click_through);
             let _ = (rect, scale);

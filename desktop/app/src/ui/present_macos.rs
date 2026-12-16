@@ -1,11 +1,14 @@
 //! macOS: a CALayer sublayer of winit's NSView whose contents is a CGImage of the premultiplied pixels.
 //! A sublayer, because AppKit owns the view's own layer contents and redraws it from drawRect:.
 
+use std::cell::RefCell;
 use std::ptr;
+
+use block2::RcBlock;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSColor, NSView};
+use objc2_app_kit::{NSColor, NSEvent, NSEventMask, NSView, NSWindow};
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
     kCGColorSpaceSRGB, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
@@ -15,6 +18,34 @@ use objc2_quartz_core::{kCAGravityTopLeft, CALayer, CATransaction};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tiny_skia::Pixmap;
 use winit::window::Window;
+
+/// What the mouse monitors need to decide whether the window takes input.
+#[derive(Default)]
+struct Input {
+    window: Option<Retained<NSWindow>>,
+    /// Interactive rect in window points, top-left origin.
+    rect: Option<[f64; 4]>,
+    click_through: bool,
+}
+
+thread_local! { static INPUT: RefCell<Input> = RefCell::new(Input::default()); }
+
+/// The window is bigger than the island, so it only takes mouse events while the pointer is over the island;
+/// everywhere else the clicks go to the app underneath.
+fn update_hittest() {
+    INPUT.with_borrow(|i| {
+        let Some(win) = &i.window else { return };
+        let inside = !i.click_through
+            && i.rect.is_some_and(|[x, y, w, h]| {
+                let (f, m) = (win.frame(), NSEvent::mouseLocation());
+                let (px, py) = (m.x - f.origin.x, f.origin.y + f.size.height - m.y);
+                px >= x && px < x + w && py >= y && py < y + h
+            });
+        if win.ignoresMouseEvents() == inside {
+            win.setIgnoresMouseEvents(!inside);
+        }
+    });
+}
 
 pub struct Presenter {
     view: Retained<NSView>,
@@ -43,6 +74,30 @@ impl Presenter {
             .or_else(CGColorSpace::new_device_rgb)
             .expect("RGB color space");
         Self { view, layer, space }
+    }
+
+    /// `rect` is `(x, y, w, h)` in physical px from the window's top-left.
+    /// Only the island overlay calls this; the other windows keep taking input everywhere.
+    pub fn set_input_rect(&mut self, rect: Option<(i32, i32, u32, u32)>, scale: f32, click_through: bool) {
+        static MONITORS: std::sync::Once = std::sync::Once::new();
+        MONITORS.call_once(|| {
+            // Global: pointer moves over other apps (while we ignore the mouse); local: moves over us.
+            let global = RcBlock::new(|_: std::ptr::NonNull<NSEvent>| update_hittest());
+            let local = RcBlock::new(|e: std::ptr::NonNull<NSEvent>| {
+                update_hittest();
+                e.as_ptr()
+            });
+            // The monitors live as long as the process.
+            std::mem::forget(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &global));
+            std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &local) });
+        });
+        let k = scale as f64;
+        INPUT.with_borrow_mut(|i| {
+            i.window = self.view.window();
+            i.rect = rect.map(|(x, y, w, h)| [x as f64 / k, y as f64 / k, w as f64 / k, h as f64 / k]);
+            i.click_through = click_through;
+        });
+        update_hittest();
     }
 
     pub fn present(&mut self, window: &Window, pm: &Pixmap, _damage: Option<(u32, u32, u32, u32)>) {
