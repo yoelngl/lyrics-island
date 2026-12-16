@@ -613,8 +613,10 @@ function initDemo() {
     }
     drag.on = true; dragged = true; root.classList.add("li-grabbing");
     const w = pill.offsetWidth, h = demo.offsetHeight;
+    // The sticky nav is the page's top panel: like the app with the screen's panels, the pill stays below it.
+    const navFloor = document.getElementById("nav").getBoundingClientRect().bottom + EDGE - stage.getBoundingClientRect().top;
     demo.style.left = `${Math.max(EDGE, Math.min(drag.left + dx, sceneW() - EDGE - w))}px`;
-    demo.style.top = `${Math.max(EDGE, Math.min(drag.top + dy, sceneH() - EDGE - h))}px`;
+    demo.style.top = `${Math.max(EDGE, navFloor - pillOffset(), Math.min(drag.top + dy, sceneH() - EDGE - h))}px`;
   });
   const endDrag = () => {
     const was = drag?.on;
