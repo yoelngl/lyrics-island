@@ -4,7 +4,7 @@ A small native app for Windows, macOS and Linux that shows time-synced lyrics fo
 
 - **Island:** a pill showing the current line, configurable in maximum width and font size. Click it to expand: album art, title, artist, the previous, current and next lines, a progress bar, previous/play/next buttons, and the lyrics source. The card grows away from the nearest screen edge: to the right when the pill is in the left third of the screen, to the left in the right third, and both ways in the middle (upward near the bottom). Click or drag the progress bar to seek, or click the previous or next lyric line to jump to it. While expanded, `Tab` moves focus, `Enter` or `Space` activates the focused control, `Left` and `Right` seek backward or forward, and `Escape` collapses the card. Clicking elsewhere also collapses it.
 - **Hover buttons:** point at the pill for previous, play/pause and next bubbles in the pill's glass, below it (above it when the pill sits low on the screen) and on the pill's side like its text: flush left, centred or flush right. Between lyrics the pill shows the song title with the artist in a smaller gray row under it.
-- **Right-click menu:** right-click the pill for Hide lyrics, Lock position, Click-through, Karaoke highlight, Settings… and Quit. Show the island again from the tray menu, Settings or the hotkey.
+- **Right-click menu:** right-click the pill for Hide lyrics, Lock position, Click-through, Karaoke highlight, Reset placement, Settings… and Quit. Show the island again from the tray menu, Settings or the hotkey.
 - **Liquid glass look:** the island, its menu and the Settings window are frosted-glass panels in blues and whites, tinted by the album art, in light, dark or system-following themes (`system`, `dark`, `light`).
 - **Karaoke highlight:** words light up as they are sung when the lyrics have word timings.
 - **Lyrics:** a local `.lrc` file if there is one, otherwise Limusic, Unison, LyricsPlus, lrc.red, Better Lyrics, LRCLIB, Netease, QQ Music, KuGou, and as fallbacks LastWave and lrc mux, in that order; a word-timed result wins over a line-timed one. Only synced lyrics are used. Online results are cached in the user cache folder under `lyrics-island/desktop/`.
@@ -26,7 +26,7 @@ Download the build for your system from the [latest GitHub release](https://gith
 
 Linux packages need OpenSSL 3 and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
 
-To cut a release, bump `version` in `app/Cargo.toml`, add a `## [x.y.z]` section to `../CHANGELOG.md`, then push a matching tag (`git tag v0.4.0 && git push origin v0.4.0`); the workflow attaches every package above to the GitHub release and uses that changelog section as its notes.
+To cut a release, bump `version` in `app/Cargo.toml`, add a `## [x.y.z]` section to `../CHANGELOG.md`, then push a matching tag (`git tag v0.4.2 && git push origin v0.4.2`); the workflow attaches every package above to the GitHub release and uses that changelog section as its notes.
 
 From the unpacked Linux tarball or from `desktop/` in a source checkout, `install.sh` installs the binary to `${PREFIX:-$HOME/.local}/bin/lyrics-island` together with the desktop entry and icon under `${XDG_DATA_HOME:-$HOME/.local/share}`:
 
@@ -51,6 +51,8 @@ The Windows installer is built from `packaging/lyrics-island.iss` with [Inno Set
 ## Updates
 
 At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version, an **Update available** popup opens: at every start of the app, whenever you open the app again while it runs (Start menu or taskbar search, app menu, Spotlight, the Dock), and again for each newer release. The tray's **Update available: \<version\>…** reopens it.
+
+**What's new** in the popup opens the list of changes in that release (the bullet points of its `CHANGELOG.md` section, so write them in plain words); click it again to close the list.
 
 In Settings → About, **Download update** downloads and installs right there, without the popup: the row shows the status and a progress bar, and the button becomes **Cancel** while it downloads.
 
