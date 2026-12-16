@@ -110,6 +110,11 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
   position: sticky; top: 12px; z-index: 20; width: var(--wrap); margin: 12px auto 0;
   display: flex; align-items: center; gap: 20px; padding: 8px 10px 8px 16px; border-radius: 22px;
 }
+/* The bar's frost sits on a layer behind its content, not on .nav itself: a blurring element hides the page from its
+   children's blur, and the phone menu panel is a child, so both keep their blur while the menu is open. */
+.nav.glass { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.nav.glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
 .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; font: 800 20px var(--display); }
 .brand img { border-radius: 9px; }
 .nav-links { display: flex; align-items: center; gap: 14px; margin-left: auto; }
@@ -123,8 +128,8 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
 .lang button { width: 40px; font: 700 13px var(--body); letter-spacing: .02em; }
 :root:lang(id) .dl.mine::after { content: "Komputermu"; }
 .menu-btn { display: none; margin-left: auto; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--line); color: var(--ink); font: 650 16px var(--body); cursor: pointer; }
-/* Phone menu: a panel sweeps in from the right, big words swing in one after another. The nav's backdrop
-   filter makes it the panel's containing block, so the panel is placed against the nav (12px from the top,
+/* Phone menu: a panel sweeps in from the right, big words swing in one after another. The sticky nav is the panel's
+   containing block, so the panel is placed against the nav (12px from the top,
    20px from the screen edge) to cover the full screen height. It is hidden with clip-path, not moved off screen:
    anything past the right edge widens the page on phones, which then load zoomed out (and the loader looks broken). */
 @media (max-width: 860px) {
@@ -136,10 +141,6 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
     clip-path: inset(0 0 0 100% round 32px 0 0 32px); visibility: hidden;
     transition: clip-path .45s cubic-bezier(.65, 0, .35, 1), visibility 0s .45s; }
   .nav.open .nav-links { clip-path: inset(0 0 0 0 round 32px 0 0 32px); visibility: visible; transition: clip-path .5s cubic-bezier(.22, 1, .36, 1), visibility 0s; }
-  /* A blurring parent hides the page from its children's blur, so the bar drops its own blur while the panel is out
-     (and gets it back only after the panel has swept away). */
-  .nav { transition: -webkit-backdrop-filter 0s .45s, backdrop-filter 0s .45s; }
-  .nav.open { -webkit-backdrop-filter: none; backdrop-filter: none; transition: none; }
   .nav nav { flex-direction: column; align-items: flex-start; align-self: center; gap: 4px; margin-block: auto; } /* a left-aligned block in the middle of the panel; the theme switch stays at the bottom */
   .nav nav a { min-height: 64px; padding: 0 12px; font: 800 clamp(40px, 12vw, 56px)/1 var(--display); letter-spacing: -.02em;
     opacity: 0; transform: translateX(80px) rotate(6deg); transition: opacity .2s, transform .2s, color .2s; }
