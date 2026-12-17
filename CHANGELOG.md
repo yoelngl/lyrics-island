@@ -5,6 +5,9 @@ Changes to the Lyrics Island desktop app. Each release on GitHub uses its sectio
 ## [0.4.4] - 2026-12-17
 
 - More songs get word-by-word lyrics: a new free lyrics library, Boidu (the one behind Better Lyrics), is now asked too.
+- Fewer wrong lyrics: lyrics from a different song with the same name and length (like a Metallica song showing up for a worship song) are now caught and skipped.
+- Lyrics show right away even when they only come line by line; if word-by-word lyrics turn up a few seconds later, they take over.
+- Lyrics where every line also carries its translation on the same timing are skipped or cleaned up, so you no longer see doubled lines.
 
 ## [0.4.3] - 2026-12-17
 
