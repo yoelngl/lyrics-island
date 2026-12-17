@@ -2,6 +2,11 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
+## [0.4.3] - 2026-12-17
+
+- Fewer wrong lyrics: lyrics are only shown when they match the length of the song that is playing, so a remix or live version no longer shows up for the original.
+- Lyrics saved under the old, looser check are looked up again.
+
 ## [0.4.2] - 2026-12-16
 
 - On Mac, play, pause, next and previous work again, and so does jumping to another part of the song.
