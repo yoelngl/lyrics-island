@@ -3,9 +3,9 @@
 mod parse;
 mod text;
 
-use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +18,9 @@ use parse::{
     parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc, ttml_duration,
     DUR_TOLERANCE_S,
 };
-use text::{clean_artist, clean_title, enc, first_artist, has_han, is_chinese, same_song, title_matches};
+use text::{
+    clean_artist, clean_title, enc, first_artist, has_han, is_chinese, same_song, title_matches, without_feat,
+};
 
 const LIMUSIC: &str = "https://lyrics.limusic.app";
 const UNISON: &str = "https://unison.betterlyrics.org/lyrics";
@@ -36,8 +38,7 @@ const BETTER_RETRY: Duration = Duration::from_secs(8);
 const NEGATIVE_TTL_MS: u64 = 3600 * 1000;
 /// Lyrics without word timing are looked up again after a day: a source may have added word-timed ones since.
 const LINE_ONLY_TTL_MS: u64 = 24 * 3600 * 1000;
-/// A source and whether it can ever return word timing.
-type Provider = (fn(&Query) -> Found, bool);
+type Provider = fn(&Query) -> Found;
 
 type Found = Option<(Vec<Line>, &'static str)>;
 
@@ -48,20 +49,21 @@ struct Query<'a> {
     album: &'a str,
     dur: u64,
     /// LRCLIB's search answer, shared by the LRCLIB source and `reference`.
-    lrclib: OnceCell<Option<Value>>,
-    reference: OnceCell<Option<String>>,
+    lrclib: OnceLock<Option<Value>>,
+    reference: OnceLock<Option<String>>,
 }
 
 impl<'a> Query<'a> {
     fn new(title: &'a str, artist: &'a str, album: &'a str, dur: u64) -> Self {
         let first = first_artist(artist);
-        Self { title, artist, first, album, dur, lrclib: OnceCell::new(), reference: OnceCell::new() }
+        Self { title, artist, first, album, dur, lrclib: OnceLock::new(), reference: OnceLock::new() }
     }
 
     fn lrclib_results(&self) -> Option<&Value> {
         self.lrclib
             .get_or_init(|| {
-                json(&format!("{LRCLIB}/api/search?track_name={}&artist_name={}", enc(self.title), enc(self.first)), &[])
+                let title = enc(without_feat(self.title));
+                json(&format!("{LRCLIB}/api/search?track_name={title}&artist_name={}", enc(self.first)), &[])
             })
             .as_ref()
     }
@@ -96,6 +98,12 @@ fn word_timed(lines: &[Line]) -> bool {
     lines.iter().any(|l| !l.words.is_empty())
 }
 
+/// Longest time between two line starts. Some uploads time only the first line of a long repeated part: one LRCLIB
+/// "Go Tell It on the Mountain" holds a line from 2:25 to 4:05, which looks stuck; a fuller upload's longest is 13 s.
+fn longest_gap(lines: &[Line]) -> u64 {
+    lines.windows(2).map(|w| w[1].start_ms.saturating_sub(w[0].start_ms)).max().unwrap_or(0)
+}
+
 impl CacheEntry {
     /// Word-timed lyrics keep forever, line-only ones a day, misses an hour.
     fn fresh(&self, now_ms: u64) -> bool {
@@ -128,7 +136,7 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
         // v9: older entries may hold another song's lyrics (text unchecked) or LRCLIB lyrics with a translation.
-        let key = format!("v9\n{artist}\n{title}\n{dur}\n{}", track.album);
+        let key = format!("v10\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     let cached = cache.as_deref().and_then(read_cache);
@@ -137,30 +145,39 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
     }
 
     let q = Query::new(&title, &artist, &track.album, dur);
-    // Line-only sources (false) are skipped once a line-synced fallback is in hand.
+    // Listed by preference: it breaks ties between equally good answers.
     let providers: [Provider; 12] = [
-        (limusic, true),
-        (unison, true),
-        (lyricsplus, true),
-        (lrc_red, true),
-        (better, true),
-        (boidu, true),
-        (lrclib, true),
-        (netease, true),
-        (qq, false),
-        (kugou, false),
+        limusic,
+        unison,
+        lyricsplus,
+        lrc_red,
+        better,
+        boidu,
+        lrclib,
+        netease,
+        qq,
+        kugou,
         // Free community fallbacks, last: no uptime promise.
-        (lastwave, true),
-        (lrcmux, true),
+        lastwave,
+        lrcmux,
     ];
-    let Some(found) = walk(&providers, &q, cancelled) else { return };
     let to_lyrics = |(lines, source): (Vec<Line>, &str)| Lyrics { lines, source: source.into() };
+    // All sources are asked at once; the first valid answer is shown right away, better ones replace it on arrival.
+    let mut shown = false;
+    let Some(found) = walk(&providers, &q, cancelled, |hit| {
+        shown = true;
+        deliver(Some(to_lyrics(hit.clone())));
+    }) else {
+        return;
+    };
     // A retry of line-only lyrics that finds nothing (offline, sources down) keeps them for another day.
     let lyrics = found.map(to_lyrics).or(cached.and_then(|e| e.lyrics));
     store(cache.as_deref(), &lyrics);
     let had_words = lyrics.as_ref().is_some_and(|l| word_timed(&l.lines));
     let had_any = lyrics.is_some();
-    deliver(lyrics);
+    if !shown {
+        deliver(lyrics);
+    }
     if had_words {
         return;
     }
@@ -326,22 +343,59 @@ fn picks<'a>(
     ranked(list, q.dur, secs, |x| title_matches(name(x), q.title) && title_matches(&singers(x), q.first))
 }
 
-/// First hit with word timing; else the first line-synced one. None when cancelled.
-fn walk(providers: &[Provider], q: &Query, cancelled: impl Fn() -> bool) -> Option<Found> {
-    let mut fallback = None;
-    for &(provider, may_have_words) in providers {
-        if cancelled() {
-            return None;
-        }
-        if fallback.is_some() && !may_have_words {
-            continue;
-        }
-        match provider(q).and_then(|hit| vet(q, hit)) {
-            Some(hit) if hit.0.iter().any(|l| !l.words.is_empty()) => return Some(Some(hit)),
-            hit => fallback = fallback.or(hit),
-        }
+/// Lower is better: word timing, then (line-only) the most fully timed, then the more preferred source.
+fn rank(lines: &[Line], source_index: usize) -> (bool, u64, usize) {
+    let words = word_timed(lines);
+    (!words, if words { 0 } else { longest_gap(lines) }, source_index)
+}
+
+/// A better answer worth swapping in on screen: word timing where there was none, or fuller line timing where the
+/// shown lyrics have a stretch of 30 s or more with no line change (a stuck-looking line).
+fn worth_swapping(shown: &[Line], better: &[Line]) -> bool {
+    if word_timed(shown) {
+        return false;
     }
-    Some(fallback)
+    word_timed(better) || (longest_gap(shown) >= 30_000 && longest_gap(better) < longest_gap(shown))
+}
+
+/// Asks every provider at once. The best answer by `rank` is returned when all have answered; `on_better` gets the
+/// first valid answer and each later one worth swapping in as soon as it arrives. None when cancelled.
+fn walk(
+    providers: &[Provider],
+    q: &Query,
+    cancelled: impl Fn() -> bool + Sync,
+    mut on_better: impl FnMut(&(Vec<Line>, &'static str)),
+) -> Option<Found> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        for (i, &provider) in providers.iter().enumerate() {
+            let (tx, cancelled) = (tx.clone(), &cancelled);
+            scope.spawn(move || {
+                if !cancelled() {
+                    let _ = tx.send((i, provider(q).and_then(|hit| vet(q, hit))));
+                }
+            });
+        }
+        drop(tx);
+        let mut best: Option<(usize, (Vec<Line>, &'static str))> = None;
+        let mut shown: Option<Vec<Line>> = None;
+        for (i, hit) in rx {
+            if cancelled() {
+                return None;
+            }
+            let Some(hit) = hit else { continue };
+            if best.as_ref().is_some_and(|(bi, b)| rank(&b.0, *bi) <= rank(&hit.0, i)) {
+                continue;
+            }
+            if shown.as_ref().is_none_or(|s| worth_swapping(s, &hit.0)) {
+                on_better(&hit);
+                shown = Some(hit.0.clone());
+            }
+            best = Some((i, hit));
+        }
+        // Sources that saw the cancel flag first sent nothing.
+        (!cancelled()).then(|| best.map(|(_, hit)| hit))
+    })
 }
 
 /// Checks every source's answer the same way: Chinese credits dropped (`without_hanzi`), it must fit the length, and
@@ -469,15 +523,12 @@ fn lrclib(q: &Query) -> Found {
         |x| str_of(&x["artistName"]).to_string(),
         |x| x["duration"].as_f64().unwrap_or(f64::NAN),
     );
-    // Prefer an upload without a translation; with only translated ones, drop the translation lines of the first.
-    let mut first_translated = None;
-    for lines in hits.iter().filter_map(|x| parse_lrc(str_of(&x["syncedLyrics"]))) {
-        if !translated(&lines) {
-            return Some((lines, "LRCLIB"));
-        }
-        first_translated.get_or_insert(lines);
-    }
-    Some((untranslated(first_translated?), "LRCLIB"))
+    // Uploads without a translation first, of those the most fully timed (closer length on a tie); with only
+    // translated ones, the first with its translation lines dropped.
+    let parsed: Vec<Vec<Line>> = hits.iter().filter_map(|x| parse_lrc(str_of(&x["syncedLyrics"]))).collect();
+    let best = parsed.iter().filter(|l| !translated(l)).min_by_key(|l| longest_gap(l)).cloned();
+    let lines = best.or_else(|| parsed.into_iter().next().map(untranslated))?;
+    Some((lines, "LRCLIB"))
 }
 
 /// Uploads with a translation under every line put both on one time stamp (several of LRCLIB's "AMAZING!" by
@@ -578,23 +629,51 @@ mod tests {
     fn line_b(_: &Query) -> Found {
         Some((lines(false), "b"))
     }
+    fn sparse(_: &Query) -> Found {
+        let at = |ms: u64| Line { start_ms: ms, end_ms: None, text: "a".into(), words: Vec::new() };
+        Some((vec![at(0), at(1000)], "sparse"))
+    }
+    fn dense(_: &Query) -> Found {
+        let at = |ms: u64| Line { start_ms: ms, end_ms: None, text: "a".into(), words: Vec::new() };
+        Some(((0..=10).map(|i| at(i * 100)).collect(), "dense"))
+    }
     fn word(_: &Query) -> Found {
         Some((lines(true), "w"))
     }
-    fn unreachable(_: &Query) -> Found {
-        panic!("line-only source asked although a fallback exists")
+    fn slow_word(_: &Query) -> Found {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Some((lines(true), "slow"))
     }
 
     #[test]
-    fn walk_prefers_words_then_first_lines() {
+    fn walk_prefers_words_then_preferred_source() {
         let q = Query::new("t", "a", "", 1);
         q.lrclib.set(None).unwrap();
-        let source = |p: &[Provider]| walk(p, &q, || false).map(|f| f.map(|f| f.1));
-        assert_eq!(source(&[(miss, true), (line_a, true), (line_b, true), (word, true), (unreachable, false)]), Some(Some("w")));
-        assert_eq!(source(&[(line_a, true), (miss, true), (line_b, true), (unreachable, false)]), Some(Some("a")));
-        assert_eq!(source(&[(miss, true), (line_b, false)]), Some(Some("b")));
-        assert_eq!(source(&[(miss, true)]), Some(None));
-        assert!(walk(&[(word, true)], &q, || true).is_none());
+        let source = |p: &[Provider]| walk(p, &q, || false, |_| {}).map(|f| f.map(|f| f.1));
+        assert_eq!(source(&[miss, line_a, line_b, word]), Some(Some("w")));
+        assert_eq!(source(&[line_a, miss, line_b]), Some(Some("a")), "equal answers: the earlier source");
+        assert_eq!(source(&[miss, line_b]), Some(Some("b")));
+        // Line-only results: the most fully timed wins over an earlier one with a long untimed stretch.
+        assert_eq!(source(&[sparse, dense]), Some(Some("dense")));
+        assert_eq!(source(&[dense, sparse]), Some(Some("dense")));
+        assert_eq!(source(&[miss]), Some(None));
+        assert!(walk(&[word], &q, || true, |_| {}).is_none());
+    }
+
+    #[test]
+    fn walk_shows_the_first_answer_at_once_and_swaps_in_words() {
+        let q = Query::new("t", "a", "", 1);
+        q.lrclib.set(None).unwrap();
+        let mut shown = Vec::new();
+        let best = walk(&[slow_word, line_a, line_b], &q, || false, |h| shown.push(h.1));
+        assert_eq!(shown.len(), 2, "a quick line-only answer first, the word-timed one when it arrives: {shown:?}");
+        assert!(shown[0] == "a" || shown[0] == "b");
+        assert_eq!(shown[1], "slow");
+        assert_eq!(best.and_then(|b| b).map(|b| b.1), Some("slow"));
+        // A line-only answer that is not fuller than the shown one is not swapped in.
+        let mut shown = Vec::new();
+        walk(&[line_a, line_b], &q, || false, |h| shown.push(h.1));
+        assert_eq!(shown.len(), 1, "two equal answers: only the first to arrive is shown, got {shown:?}");
     }
 
     #[test]

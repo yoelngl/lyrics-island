@@ -19,6 +19,18 @@ pub fn clean_title(title: &str) -> String {
     t.to_string()
 }
 
+/// The title before a "(feat. …)", "[ft. …]", "(featuring …)" or "(with …)" part: LRCLIB's search finds nothing for
+/// "Go Tell It on the Mountain (feat. Chandler Moore & Melvin Crispell III)" but seven entries without it.
+pub fn without_feat(title: &str) -> &str {
+    let low = title.to_ascii_lowercase();
+    let cut = ["(feat", "[feat", "(ft.", "[ft.", "(ft ", "[ft ", "(with ", "[with "]
+        .iter()
+        .filter_map(|p| low.find(p))
+        .filter(|&i| i > 0)
+        .min();
+    cut.map_or(title, |i| title[..i].trim_end())
+}
+
 /// Drops YouTube's "Artist - Topic" suffix.
 pub fn clean_artist(artist: &str) -> String {
     let stripped = artist
@@ -259,6 +271,15 @@ mod tests {
         assert_eq!(clean_title("Video Killed the Radio Star"), "Video Killed the Radio Star");
         // More than one " - " is ambiguous; keep it.
         assert_eq!(clean_title("A - B - C"), "A - B - C");
+    }
+
+    #[test]
+    fn strips_featured_artists() {
+        assert_eq!(without_feat("Go Tell It on the Mountain (feat. Chandler Moore & Melvin Crispell III)"), "Go Tell It on the Mountain");
+        assert_eq!(without_feat("Song [ft. X]"), "Song");
+        assert_eq!(without_feat("Song (With You)"), "Song");
+        assert_eq!(without_feat("Song (Live)"), "Song (Live)");
+        assert_eq!(without_feat("(feat. X)"), "(feat. X)", "nothing before it: keep");
     }
 
     #[test]
