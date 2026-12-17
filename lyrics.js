@@ -13,6 +13,8 @@ const LRCLIB = 'https://lrclib.net';
 const NETEASE = 'https://music.163.com';
 const QQ = 'https://c.y.qq.com';
 const BETTER_RETRY_S = 8;
+/** Max seconds between the track and a source's recording; lyrics timed later than the track's end by more fail too. */
+export const DUR_TOLERANCE_S = 3;
 const NEGATIVE_TTL_MS = 3600 * 1000;
 /** Lookup order (Limusic's): a word-timed result wins, otherwise the first line-synced one. */
 export const SOURCES = ['Limusic', 'Unison', 'LyricsPlus', 'lrc.red', 'Better Lyrics', 'LRCLIB',
@@ -242,6 +244,27 @@ export function parseTtml(ttml) {
     return finalize(out);
 }
 
+/** Length a TTML document declares on `<body dur>`, in ms; null when absent. */
+export function ttmlDuration(ttml) {
+    const body = str(ttml).match(/<(?:[\w.-]+:)?body\b([^>]*)>/);
+    return body ? ttmlTime(attr(body[1], 'dur')) : null;
+}
+
+/**
+ * Whether lyrics belong to a `dur`-second recording: the source's reported length (`theirsMs`, when known) is within
+ * DUR_TOLERANCE_S, and no line or word is timed past the end plus that tolerance.
+ */
+export function fits(lines, dur, theirsMs = null) {
+    if (theirsMs !== null && Math.abs(theirsMs / 1000 - dur) > DUR_TOLERANCE_S)
+        return false;
+    const limit = (dur + DUR_TOLERANCE_S) * 1000;
+    for (const l of lines) {
+        if (l.t > limit || (l.end ?? 0) > limit || l.words.some(w => (w.end ?? 0) > limit))
+            return false;
+    }
+    return true;
+}
+
 /** Limusic: `lines: [{time_ms, end_time_ms, text, words: [{text, start_ms, end_ms}]}]`. */
 export function parseLimusic(v) {
     if (!Array.isArray(v?.lines))
@@ -258,10 +281,16 @@ export function parseLimusic(v) {
     return finalize(out);
 }
 
-/** LyricsPlus (KPOE JSON). Null when its song is more than 5 s off `dur`: its search strays onto other tracks. */
+/**
+ * LyricsPlus (KPOE JSON). Null when its song is more than DUR_TOLERANCE_S off `dur`: its search strays onto other
+ * tracks (e.g. a QQ Music remix). QQ answers have no totalDuration, so the end of their last song part stands in.
+ */
 export function parseKpoe(v, dur) {
-    const theirs = ttmlTime(v?.metadata?.totalDuration);
-    if ((theirs !== null && Math.abs(theirs / 1000 - dur) > 5) || !Array.isArray(v?.lyrics))
+    const parts = Array.isArray(v?.metadata?.songParts) ? v.metadata.songParts : [];
+    const partsEnd = parts.reduce((end, p) => typeof p?.time === 'number' && typeof p?.duration === 'number'
+        ? Math.max(end ?? 0, p.time + p.duration) : end, null);
+    const theirs = ttmlTime(v?.metadata?.totalDuration) ?? partsEnd;
+    if ((theirs !== null && Math.abs(theirs / 1000 - dur) > DUR_TOLERANCE_S) || !Array.isArray(v?.lyrics))
         return null;
     const ms = (x, k) => typeof x?.[k] === 'number' ? Math.round(Math.max(0, x[k])) : null;
     const plus = (t, d) => d === null ? null : t + d;
@@ -504,14 +533,14 @@ export class LyricsProvider {
         if (dur <= 0)
             return {synced: null, source: null};
         // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
-        // v3: entries from before the word-first walk may hold line-only lyrics a word source now has.
-        const cachePath = GLib.build_filenamev([this._dir, `${md5(`v3\n${artist}\n${title}\n${dur}\n${album}`)}.json`]);
+        // v5: older entries may hold lyrics for another recording, from before every source had to match the length.
+        const cachePath = GLib.build_filenamev([this._dir, `${md5(`v5\n${artist}\n${title}\n${dur}\n${album}`)}.json`]);
 
         const cachedText = await this._readFile(cachePath, cancellable);
         if (cachedText && cachedText.trim().length > 0) {
             try {
                 const c = JSON.parse(cachedText);
-                if (c.v === 3 && (c.lines || Date.now() - c.fetchedAt < NEGATIVE_TTL_MS))
+                if (c.v === 5 && (c.lines || Date.now() - c.fetchedAt < NEGATIVE_TTL_MS))
                     return {synced: c.lines, source: c.source ?? null};
             } catch {
                 // Corrupt cache entry; refetch.
@@ -526,11 +555,12 @@ export class LyricsProvider {
             return null;
         });
         const json = (url, headers) => this._requestJson(url, cancellable, headers);
-        const hit = (lines, source) => lines ? {lines, source} : null;
+        // Every source must match the track's length: lyrics of another recording are worse than none.
+        const hit = (lines, source, theirsMs = null) => lines && fits(lines, dur, theirsMs) ? {lines, source} : null;
         const b64 = s => new TextDecoder().decode(GLib.base64_decode(s.replace(/\s/g, '')));
-        // Candidates within ±3 s that pass `ok`, closest length first.
+        // Candidates within DUR_TOLERANCE_S that pass `ok`, closest length first.
         const ranked = (list, secs, ok) => (Array.isArray(list) ? list : [])
-            .filter(x => Math.abs(secs(x) - dur) <= 3 && ok(x))
+            .filter(x => Math.abs(secs(x) - dur) <= DUR_TOLERANCE_S && ok(x))
             .sort((a, b) => Math.abs(secs(a) - dur) - Math.abs(secs(b) - dur));
         const picks = (list, name, singers, secs) =>
             ranked(list, secs, x => titleMatches(name(x), title) && titleMatches(singers(x), firstArtist));
@@ -539,8 +569,10 @@ export class LyricsProvider {
         // shortcut: players expose no YouTube video id, so a placeholder id makes Limusic answer by name; pass the real id if one ever shows up.
         const limusic = async () => hit(parseLimusic(await json(
             `${LIMUSIC}/v1/lyrics/00000000000?title=${enc(title)}&artist=${enc(artist)}&duration=${dur}`)), 'Limusic');
-        const unison = async () => hit(parseUnison((await json(
-            `${UNISON}?song=${enc(title)}&artist=${enc(artist)}&duration=${dur}`))?.data), 'Unison');
+        const unison = async () => {
+            const data = (await json(`${UNISON}?song=${enc(title)}&artist=${enc(artist)}&duration=${dur}`))?.data;
+            return hit(parseUnison(data), 'Unison', data?.format === 'ttml' ? ttmlDuration(data.lyrics) : null);
+        };
         const lyricsplus = async () => hit(parseKpoe(await json(
             `${LYRICSPLUS}?title=${enc(title)}&artist=${enc(artist)}&duration=${dur}${album ? `&album=${enc(album)}` : ''}`),
         dur), 'LyricsPlus');
@@ -549,11 +581,14 @@ export class LyricsProvider {
             const h = ranked(res?.results, x => x.duration ?? 0,
                 x => titleMatches(x.track_name, title) && str(x.lyricsUrl).startsWith(`${LRC_RED}/`))[0];
             const r = h && await this._request(h.lyricsUrl, cancellable);
-            return r?.status === 200 ? hit(parseTtml(utf8(r.bytes)), 'lrc.red') : null;
+            const ttml = r?.status === 200 ? utf8(r.bytes) : null;
+            return ttml && hit(parseTtml(ttml), 'lrc.red', ttmlDuration(ttml));
         };
         // Better Lyrics serves cached songs keyless; a miss is 401 -> null.
-        const better = async () => hit(parseTtml((await json(
-            `${BETTER_API}/getLyrics?s=${enc(title)}&a=${enc(artist)}&al=${enc(album)}&d=${dur}`))?.ttml), 'Better Lyrics');
+        const better = async () => {
+            const ttml = (await json(`${BETTER_API}/getLyrics?s=${enc(title)}&a=${enc(artist)}&al=${enc(album)}&d=${dur}`))?.ttml;
+            return hit(parseTtml(ttml), 'Better Lyrics', ttmlDuration(ttml));
+        };
         const lrclib = async () => {
             const res = await json(`${LRCLIB}/api/search?track_name=${enc(title)}&artist_name=${enc(firstArtist)}`);
             const h = picks(Array.isArray(res) ? res.filter(x => x.syncedLyrics) : [],
@@ -616,7 +651,7 @@ export class LyricsProvider {
             found = await soft(better());
         }
 
-        const entry = {v: 3, lines: found?.lines ?? null, source: found?.source ?? null, fetchedAt: Date.now()};
+        const entry = {v: 5, lines: found?.lines ?? null, source: found?.source ?? null, fetchedAt: Date.now()};
         this._writeFile(cachePath, new GLib.Bytes(new TextEncoder().encode(JSON.stringify(entry))), null)
             .catch(e => console.warn(`[lyrics-island] cache write: ${e.message}`));
         return {synced: entry.lines, source: entry.source};

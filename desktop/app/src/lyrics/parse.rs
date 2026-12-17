@@ -9,6 +9,8 @@ use crate::model::{Line, Word};
 
 /// Word end not given by the source; resolved in `finalize`.
 const NO_END: u64 = u64::MAX;
+/// Max seconds between the track and a source's recording; lyrics timed later than the track's end by more fail too.
+pub const DUR_TOLERANCE_S: f64 = 3.0;
 
 /// Credit-line keywords (KuGou, QQ, Netease put "Lyrics by：…", "作曲：…" in the timed lyrics).
 const CREDIT_KEYS: &[&str] = &[
@@ -219,10 +221,15 @@ pub fn parse_ms_lines(v: &Value) -> Option<Vec<Line>> {
     finalize(lines.collect())
 }
 
-/// LyricsPlus (KPOE JSON). None when its song is more than 5 s off `dur`: its search strays onto other tracks.
+/// LyricsPlus (KPOE JSON). None when its song is more than DUR_TOLERANCE_S off `dur`: its search strays onto other
+/// tracks (e.g. a QQ Music remix). QQ answers have no totalDuration, so the end of their last song part stands in.
 pub fn parse_kpoe(v: &Value, dur: u64) -> Option<Vec<Line>> {
-    if let Some(theirs) = v["metadata"]["totalDuration"].as_str().and_then(ttml_time) {
-        if (theirs as f64 / 1000.0 - dur as f64).abs() > 5.0 {
+    let parts_end = || {
+        v["metadata"]["songParts"].as_array()?.iter().filter_map(|p| Some(p["time"].as_f64()? + p["duration"].as_f64()?))
+            .reduce(f64::max).map(|end| end.max(0.0).round() as u64)
+    };
+    if let Some(theirs) = v["metadata"]["totalDuration"].as_str().and_then(ttml_time).or_else(parts_end) {
+        if (theirs as f64 / 1000.0 - dur as f64).abs() > DUR_TOLERANCE_S {
             return None;
         }
     }
@@ -292,6 +299,13 @@ pub fn parse_yrc(yrc: &str) -> Option<Vec<Line>> {
 fn timed_line(start_ms: u64, end_ms: Option<u64>, text: &str, words: Vec<Word>) -> Line {
     let (text, words) = if words.is_empty() { (collapse(text), words) } else { normalize(words) };
     Line { start_ms, end_ms: end_ms.filter(|&e| e > start_ms), text, words }
+}
+
+/// Length a TTML document declares on `<body dur>`, in ms.
+pub fn ttml_duration(ttml: &str) -> Option<u64> {
+    let i = ttml.find("<body").or_else(|| ttml.find(":body"))?;
+    let tag = &ttml[i..i + ttml[i..].find('>')?];
+    attr(tag, "dur").and_then(ttml_time)
 }
 
 /// TTML clock values: "s.mmm", "m:s.mmm", "h:m:s.mmm", "12.3s".
@@ -577,11 +591,23 @@ mod tests {
         assert_eq!(lines[0].words, vec![w(27395, 27549, "I "), w(27549, 27740, "been")]);
         assert_eq!((lines[1].text.as_str(), lines[1].words.len()), ("No syllables", 0));
         assert!(parse_kpoe(&v, 188).is_none(), "another song's length");
+        assert!(parse_kpoe(&v, 198).is_none(), "3.57 s off is past the tolerance");
+        // QQ Music via LyricsPlus: no totalDuration; a 3:27 remix answered for a 3:19 "Bang Bang".
+        let qq = json(r#"{"type":"Word","metadata":{"source":"QQ Music","songParts":[{"name":"","time":0,"duration":206721}]},"lyrics":[{"time":230,"duration":3000,"text":"Bang bang","syllabus":[]}]}"#);
+        assert!(parse_kpoe(&qq, 199).is_none(), "another recording's song parts");
+        assert!(parse_kpoe(&qq, 207).is_some());
 
         let line_only = json(r#"{"type":"Line","lyrics":[{"time":1000,"duration":500,"text":"a","syllabus":[{"time":1000,"duration":500,"text":"a"}]}]}"#);
         assert!(parse_kpoe(&line_only, 200).unwrap()[0].words.is_empty());
         let flat = json(r#"{"type":"Word","metadata":{"totalDuration":""},"lyrics":[{"time":0,"duration":0,"text":"one","syllabus":[]},{"time":0,"duration":0,"text":"two","syllabus":[]}]}"#);
         assert!(parse_kpoe(&flat, 171).is_none(), "untimed lyrics on one cue");
+    }
+
+    #[test]
+    fn ttml_body_duration() {
+        assert_eq!(ttml_duration(r#"<tt><head/><body dur="3:20.046"><div/></body></tt>"#), Some(200_046));
+        assert_eq!(ttml_duration(r#"<tt:tt><tt:body tt:dur="12.5s"></tt:body></tt:tt>"#), Some(12_500));
+        assert_eq!(ttml_duration("<tt><body><div/></body></tt>"), None);
     }
 
     #[test]

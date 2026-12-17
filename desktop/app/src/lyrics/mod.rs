@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{Line, Lyrics, Track};
-use parse::{parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc};
+use parse::{
+    parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc, ttml_duration,
+    DUR_TOLERANCE_S,
+};
 use text::{clean_artist, clean_title, enc, first_artist, has_han, is_chinese, title_matches};
 
 const LIMUSIC: &str = "https://lyrics.limusic.app";
@@ -63,8 +66,8 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v5: v4 entries of Chinese songs with English names may hold only their non-Chinese lines.
-        let key = format!("v5\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v7: older entries may hold lyrics for another recording, from before every source had to match the length.
+        let key = format!("v7\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     if let Some(hit) = cache.as_deref().and_then(read_cache) {
@@ -97,7 +100,7 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        found = better(&q);
+        found = better(&q).and_then(|hit| vet(&q, hit));
     }
     if cancelled() {
         return None;
@@ -231,10 +234,11 @@ fn b64_text(s: &str) -> Option<String> {
     BASE64_STANDARD.decode(clean).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// Entries within ±3 s that pass `ok`, closest length first.
+/// Entries within DUR_TOLERANCE_S that pass `ok`, closest length first.
 fn ranked(list: &Value, dur: u64, secs: impl Fn(&Value) -> f64, ok: impl Fn(&Value) -> bool) -> Vec<&Value> {
     let diff = |x: &Value| (secs(x) - dur as f64).abs();
-    let mut v: Vec<&Value> = list.as_array().into_iter().flatten().filter(|x| diff(x) <= 3.0 && ok(x)).collect();
+    let mut v: Vec<&Value> =
+        list.as_array().into_iter().flatten().filter(|x| diff(x) <= DUR_TOLERANCE_S && ok(x)).collect();
     v.sort_by(|a, b| diff(a).total_cmp(&diff(b)));
     v
 }
@@ -260,12 +264,35 @@ fn walk(providers: &[Provider], q: &Query, cancelled: impl Fn() -> bool) -> Opti
         if fallback.is_some() && !may_have_words {
             continue;
         }
-        match provider(q).and_then(|(lines, source)| Some((without_hanzi(q, lines)?, source))) {
+        match provider(q).and_then(|hit| vet(q, hit)) {
             Some(hit) if hit.0.iter().any(|l| !l.words.is_empty()) => return Some(Some(hit)),
             hit => fallback = fallback.or(hit),
         }
     }
     Some(fallback)
+}
+
+/// Checks every source's answer the same way: Chinese credits dropped (`without_hanzi`), then it must fit the length.
+fn vet(q: &Query, (lines, source): (Vec<Line>, &'static str)) -> Found {
+    Some((fits(q.dur, without_hanzi(q, lines)?)?, source))
+}
+
+/// None when a source's reported length (if it reports one) is more than DUR_TOLERANCE_S off the track's.
+fn same_length(q: &Query, theirs_ms: Option<u64>) -> Option<()> {
+    match theirs_ms {
+        Some(ms) if (ms as f64 / 1000.0 - q.dur as f64).abs() > DUR_TOLERANCE_S => None,
+        _ => Some(()),
+    }
+}
+
+/// None when any line or word is timed past the track's end plus DUR_TOLERANCE_S: a longer recording's lyrics.
+/// Applies to every source, also the ones that report no length.
+fn fits(dur: u64, lines: Vec<Line>) -> Option<Vec<Line>> {
+    let limit = ((dur as f64 + DUR_TOLERANCE_S) * 1000.0) as u64;
+    let past = |l: &Line| {
+        l.start_ms > limit || l.end_ms.is_some_and(|e| e > limit) || l.words.iter().any(|w| w.end_ms > limit)
+    };
+    (!lines.iter().any(past)).then_some(lines)
 }
 
 /// For a song whose title, artist and album have no hanzi, drops Chinese lines: QQ / Netease / KuGou add the
@@ -298,7 +325,11 @@ fn limusic(q: &Query) -> Found {
 
 fn unison(q: &Query) -> Found {
     let url = format!("{UNISON}?song={}&artist={}&duration={}", enc(q.title), enc(q.artist), q.dur);
-    Some((parse_unison(&json(&url, &[])?["data"])?, "Unison"))
+    let data = &json(&url, &[])?["data"];
+    if data["format"] == "ttml" {
+        same_length(q, ttml_duration(str_of(&data["lyrics"])))?;
+    }
+    Some((parse_unison(data)?, "Unison"))
 }
 
 fn lyricsplus(q: &Query) -> Found {
@@ -316,7 +347,9 @@ fn lrc_red(q: &Query) -> Found {
         title_matches(str_of(&x["track_name"]), q.title) && str_of(&x["lyricsUrl"]).starts_with(&prefix)
     });
     let ttml = http_get(str_of(&hits.first()?["lyricsUrl"]), &[])?;
-    Some((parse_ttml(&String::from_utf8_lossy(&ttml))?, "lrc.red"))
+    let ttml = String::from_utf8_lossy(&ttml);
+    same_length(q, ttml_duration(&ttml))?;
+    Some((parse_ttml(&ttml)?, "lrc.red"))
 }
 
 /// Better Lyrics serves cached songs keyless; a miss is 401 -> None.
@@ -328,7 +361,10 @@ fn better(q: &Query) -> Found {
         enc(q.album),
         q.dur
     );
-    Some((parse_ttml(json(&url, &[])?["ttml"].as_str()?)?, "Better Lyrics"))
+    let res = json(&url, &[])?;
+    let ttml = res["ttml"].as_str()?;
+    same_length(q, ttml_duration(ttml))?;
+    Some((parse_ttml(ttml)?, "Better Lyrics"))
 }
 
 fn lrclib(q: &Query) -> Found {
@@ -346,13 +382,17 @@ fn lrclib(q: &Query) -> Found {
 
 fn lastwave(q: &Query) -> Found {
     let url = format!("{LASTWAVE}?title={}&artist={}&duration={}", enc(q.title), enc(q.first), q.dur);
-    Some((parse_ms_lines(&json(&url, &[])?)?, "LastWave"))
+    let res = json(&url, &[])?;
+    same_length(q, res["durationMs"].as_u64())?;
+    Some((parse_ms_lines(&res)?, "LastWave"))
 }
 
 /// lrc mux asks every public provider and returns its best match; line-level answers have no `words`.
 fn lrcmux(q: &Query) -> Found {
     let url = format!("{LRCMUX}?title={}&artist={}&duration={}", enc(q.title), enc(q.first), q.dur);
-    Some((parse_ms_lines(&json(&url, &[])?)?, "lrc mux"))
+    let res = json(&url, &[])?;
+    same_length(q, res["track"]["duration"].as_f64().map(|s| (s * 1000.0).round() as u64))?;
+    Some((parse_ms_lines(&res)?, "lrc mux"))
 }
 
 fn kugou(q: &Query) -> Found {
@@ -442,6 +482,25 @@ mod tests {
         assert_eq!(source(&[(miss, true), (line_b, false)]), Some(Some("b")));
         assert_eq!(source(&[(miss, true)]), Some(None));
         assert!(walk(&[(word, true)], &q, || true).is_none());
+    }
+
+    #[test]
+    fn strict_length() {
+        let q = Query { title: "t", artist: "a", first: "a", album: "", dur: 199 };
+        let at = |start_ms: u64, end_ms: Option<u64>| vec![Line { start_ms, end_ms, text: "a".into(), words: Vec::new() }];
+        assert!(fits(199, at(201_000, Some(202_000))).is_some(), "within the tolerance");
+        assert!(fits(199, at(203_000, None)).is_none(), "a line after the end belongs to a longer version");
+        assert!(fits(199, at(190_000, Some(205_000))).is_none(), "a line end after the end");
+        let word = vec![Line {
+            start_ms: 190_000,
+            end_ms: None,
+            text: "a".into(),
+            words: vec![crate::model::Word { start_ms: 190_000, end_ms: 206_721, text: "a".into() }],
+        }];
+        assert!(fits(199, word).is_none(), "a word end after the end");
+        assert_eq!(same_length(&q, Some(201_573)), Some(()));
+        assert_eq!(same_length(&q, Some(206_721)), None, "the 3:27 remix for a 3:19 track");
+        assert_eq!(same_length(&q, None), Some(()), "no reported length: the timestamps decide");
     }
 
     #[test]
