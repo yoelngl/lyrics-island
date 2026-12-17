@@ -1,5 +1,4 @@
 //! The Players list: which apps and websites lyrics follow, and how a running player is matched to an entry.
-//! Must stay in step with the GNOME extension's copy in mpris.js.
 
 #[cfg(any(target_os = "linux", windows, test))]
 use std::collections::HashMap;

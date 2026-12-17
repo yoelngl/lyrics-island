@@ -244,7 +244,7 @@ pub struct Ctx<'a> {
     pub menu_checked: [bool; MENU.len()],
 }
 
-/// A label whose text changes slide out up and fade in from below (island.js _swapText).
+/// A label whose text changes slide out up and fade in from below.
 pub struct Swap {
     pub label: Label,
     pending: Option<String>,

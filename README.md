@@ -73,7 +73,7 @@ cd lyrics-island/desktop
 cargo build --release   # target/release/lyrics-island
 ```
 
-The repo also holds a GNOME Shell extension (the root folder; `gnome-extensions enable lyrics-island@b-log` after cloning it into `~/.local/share/gnome-shell/extensions/lyrics-island@b-log`) and the website in [`site/`](site/).
+The repo also holds the website in [`site/`](site/).
 
 To publish a release, bump `version` in `desktop/app/Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, and push a matching `vX.Y.Z` tag; the `Desktop app` workflow builds every package and attaches it to the GitHub release.
 

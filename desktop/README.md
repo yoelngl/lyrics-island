@@ -1,6 +1,6 @@
 # Lyrics Island desktop
 
-A small native app for Windows, macOS and Linux that shows time-synced lyrics for whatever is playing. It ports the GNOME Shell extension in the repository root to a floating window:
+A small native app for Windows, macOS and Linux that shows time-synced lyrics for whatever is playing in a floating window:
 
 - **Island:** a pill showing the current line, configurable in maximum width and font size. Click it to expand: album art, title, artist, the previous, current and next lines, a progress bar, previous/play/next buttons, and the lyrics source. The card grows away from the nearest screen edge: to the right when the pill is in the left third of the screen, to the left in the right third, and both ways in the middle (upward near the bottom). Click or drag the progress bar to seek, or click the previous or next lyric line to jump to it. While expanded, `Tab` moves focus, `Enter` or `Space` activates the focused control, `Left` and `Right` seek backward or forward, and `Escape` collapses the card. Clicking elsewhere also collapses it.
 - **Hover buttons:** point at the pill for previous, play/pause and next bubbles in the pill's glass, below it (above it when the pill sits low on the screen) and on the pill's side like its text: flush left, centred or flush right. Between lyrics the pill shows the song title with the artist in a smaller gray row under it.

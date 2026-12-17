@@ -1910,7 +1910,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_lines_like_the_extension() {
+    fn picks_current_line() {
         let ended = [line(1000, Some(3000), "a"), line(5000, Some(6000), "b"), line(20000, None, "c")];
         assert_eq!(pick(&ended, 500), (None, false));
         assert_eq!(pick(&ended, 2000), (Some(0), true));

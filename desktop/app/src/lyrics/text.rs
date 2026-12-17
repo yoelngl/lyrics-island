@@ -1,4 +1,4 @@
-//! Title/artist normalization ported from lyrics.js (cleanTitle, cleanArtist, titleMatches).
+//! Title/artist normalization for lyrics lookups.
 
 use std::collections::HashSet;
 use std::fmt::Write;
