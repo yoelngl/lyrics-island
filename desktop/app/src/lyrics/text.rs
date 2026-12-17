@@ -95,7 +95,55 @@ pub fn enc(s: &str) -> String {
 
 /// CJK ideographs (hanzi / kanji).
 pub fn has_han(s: &str) -> bool {
-    s.chars().any(|c| matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF))
+    s.chars().any(is_han)
+}
+
+fn is_han(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF)
+}
+
+/// Lowercased words, each hanzi on its own; digits and punctuation (LRC time tags too) only separate.
+fn lyric_tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_alphabetic() && !is_han(c) {
+            word.extend(c.to_lowercase());
+            continue;
+        }
+        if !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        if is_han(c) {
+            out.push(c.to_string());
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// Share of the smaller side's word pairs both texts must have to be the same song. Measured: the same song in two
+/// sources 0.54 (traditional vs simplified hanzi) to 0.99, different songs at most 0.08.
+const SAME_SONG_PAIRS: f32 = 0.25;
+
+/// Whether two lyric texts are the same song, by shared consecutive word pairs. None when it can't tell: under 8
+/// pairs on a side, or different scripts (romanized next to native lyrics share no words yet are the same song).
+pub fn same_song(a: &str, b: &str) -> Option<bool> {
+    let (ta, tb) = (lyric_tokens(a), lyric_tokens(b));
+    let latin = |t: &[String]| {
+        t.iter().filter(|w| w.chars().all(|c| c.is_ascii_alphabetic())).count() as f32 / t.len().max(1) as f32
+    };
+    if (latin(&ta) - latin(&tb)).abs() > 0.5 {
+        return None;
+    }
+    fn pairs(t: &[String]) -> HashSet<(&str, &str)> {
+        t.windows(2).map(|w| (w[0].as_str(), w[1].as_str())).collect()
+    }
+    let (pa, pb) = (pairs(&ta), pairs(&tb));
+    let small = pa.len().min(pb.len());
+    (small >= 8).then(|| pa.intersection(&pb).count() as f32 / small as f32 >= SAME_SONG_PAIRS)
 }
 
 /// Chinese text: hanzi without Japanese kana or Korean hangul next to them.
@@ -221,6 +269,24 @@ mod tests {
         assert_eq!(first_artist("A, B & C"), "A");
         assert_eq!(first_artist("A ft B"), "A");
         assert_eq!(first_artist("The Featherweights"), "The Featherweights");
+    }
+
+    #[test]
+    fn same_song_by_word_pairs() {
+        // Trimmed from LRCLIB and the sources' answers for Elevation Rhythm's "WELCOME HOME".
+        let lrclib = "[00:15.77] There's a love that knows no limits\n[00:19.57] Brings the earth up to the heavens\n\
+                      [00:22.95] Can you feel Him stirring in your heart?\n[00:30.16] Stop your running, look no further";
+        let boidu = "There's a love that knows no limits\nBrings the earth up to the Heavens\n\
+                     Can you feel it stirring in your heart?\nStop your running, look no further";
+        let metallica = "Welcome to where time stands still\nNo one leaves and no one will\n\
+                         Moon is full, never seems to change\nJust labeled mentally deranged";
+        assert_eq!(same_song(lrclib, boidu), Some(true));
+        assert_eq!(same_song(lrclib, metallica), Some(false), "LastWave's mislabeled entry");
+        // Traditional vs simplified hanzi still share most pairs.
+        assert_eq!(same_song("故事的小黃花 從出生那年就飄著 童年的盪鞦韆", "故事的小黄花 从出生那年就飘着 童年的荡秋千"), Some(true));
+        // Romanized vs native lyrics, or too little text: no verdict.
+        assert_eq!(same_song("yume naraba dore hodo yokatta deshou ima mo mada", "夢ならばどれほどよかったでしょう未だにあなたのことを"), None);
+        assert_eq!(same_song("la la la", "na na na"), None);
     }
 
     #[test]

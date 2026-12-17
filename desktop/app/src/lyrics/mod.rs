@@ -3,6 +3,7 @@
 mod parse;
 mod text;
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
@@ -17,7 +18,7 @@ use parse::{
     parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc, ttml_duration,
     DUR_TOLERANCE_S,
 };
-use text::{clean_artist, clean_title, enc, first_artist, has_han, is_chinese, title_matches};
+use text::{clean_artist, clean_title, enc, first_artist, has_han, is_chinese, same_song, title_matches};
 
 const LIMUSIC: &str = "https://lyrics.limusic.app";
 const UNISON: &str = "https://unison.betterlyrics.org/lyrics";
@@ -33,6 +34,8 @@ const LASTWAVE: &str = "https://clashgram.org/v1/lyrics";
 const LRCMUX: &str = "https://api.lrcmux.dev/get";
 const BETTER_RETRY: Duration = Duration::from_secs(8);
 const NEGATIVE_TTL_MS: u64 = 3600 * 1000;
+/// Lyrics without word timing are looked up again after a day: a source may have added word-timed ones since.
+const LINE_ONLY_TTL_MS: u64 = 24 * 3600 * 1000;
 /// A source and whether it can ever return word timing.
 type Provider = (fn(&Query) -> Found, bool);
 
@@ -44,6 +47,43 @@ struct Query<'a> {
     first: &'a str,
     album: &'a str,
     dur: u64,
+    /// LRCLIB's search answer, shared by the LRCLIB source and `reference`.
+    lrclib: OnceCell<Option<Value>>,
+    reference: OnceCell<Option<String>>,
+}
+
+impl<'a> Query<'a> {
+    fn new(title: &'a str, artist: &'a str, album: &'a str, dur: u64) -> Self {
+        let first = first_artist(artist);
+        Self { title, artist, first, album, dur, lrclib: OnceCell::new(), reference: OnceCell::new() }
+    }
+
+    fn lrclib_results(&self) -> Option<&Value> {
+        self.lrclib
+            .get_or_init(|| {
+                json(&format!("{LRCLIB}/api/search?track_name={}&artist_name={}", enc(self.title), enc(self.first)), &[])
+            })
+            .as_ref()
+    }
+
+    /// LRCLIB's text for this song (title, first artist and length checked), synced or plain: what every other
+    /// source's text is checked against.
+    fn reference(&self) -> Option<&str> {
+        self.reference
+            .get_or_init(|| {
+                let hits = picks(
+                    self,
+                    self.lrclib_results()?,
+                    |x| str_of(&x["trackName"]),
+                    |x| str_of(&x["artistName"]).to_string(),
+                    |x| x["duration"].as_f64().unwrap_or(f64::NAN),
+                );
+                hits.into_iter()
+                    .map(|x| [str_of(&x["plainLyrics"]), str_of(&x["syncedLyrics"])].into_iter().find(|t| !t.is_empty()))
+                    .find_map(|t| t.map(str::to_string))
+            })
+            .as_deref()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -52,30 +92,51 @@ struct CacheEntry {
     fetched_at_unix_ms: u64,
 }
 
-/// Blocking lookup; None when nothing synced is found or `cancel` gets set.
-pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option<Lyrics> {
+fn word_timed(lines: &[Line]) -> bool {
+    lines.iter().any(|l| !l.words.is_empty())
+}
+
+impl CacheEntry {
+    /// Word-timed lyrics keep forever, line-only ones a day, misses an hour.
+    fn fresh(&self, now_ms: u64) -> bool {
+        let ttl = match &self.lyrics {
+            Some(l) if word_timed(&l.lines) => return true,
+            Some(_) => LINE_ONLY_TTL_MS,
+            None => NEGATIVE_TTL_MS,
+        };
+        now_ms.saturating_sub(self.fetched_at_unix_ms) < ttl
+    }
+}
+
+/// Blocking lookup that hands `deliver` the best lyrics found (None: nothing synced), then, when those have no word
+/// timing, possibly once more with word-timed ones found by a retry. Delivers nothing once `cancel` gets set.
+pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliver: impl FnMut(Option<Lyrics>)) {
     let title = clean_title(&track.title);
     let artist = clean_artist(&track.artist);
     if let Some(lines) = local(track, &title, &artist, lrc_dirs) {
-        return Some(Lyrics { lines, source: "Local file".into() });
+        return deliver(Some(Lyrics { lines, source: "Local file".into() }));
     }
     let dur = (track.length_ms + 500) / 1000;
     let cancelled = || cancel.load(Ordering::Relaxed);
-    if dur == 0 || cancelled() {
-        return None;
+    if cancelled() {
+        return;
+    }
+    if dur == 0 {
+        return deliver(None);
     }
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v7: older entries may hold lyrics for another recording, from before every source had to match the length.
-        let key = format!("v7\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v9: older entries may hold another song's lyrics (text unchecked) or LRCLIB lyrics with a translation.
+        let key = format!("v9\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
-    if let Some(hit) = cache.as_deref().and_then(read_cache) {
-        return hit;
+    let cached = cache.as_deref().and_then(read_cache);
+    if let Some(e) = cached.as_ref().filter(|e| e.fresh(now_ms())) {
+        return deliver(e.lyrics.clone());
     }
 
-    let q = Query { title: &title, artist: &artist, first: first_artist(&artist), album: &track.album, dur };
+    let q = Query::new(&title, &artist, &track.album, dur);
     // Line-only sources (false) are skipped once a line-synced fallback is in hand.
     let providers: [Provider; 12] = [
         (limusic, true),
@@ -92,31 +153,41 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
         (lastwave, true),
         (lrcmux, true),
     ];
-    let mut found = walk(&providers, &q, cancelled)?;
-    // The Better Lyrics browser extension fills the API cache when the song starts; give it time, then retry once.
-    // Only when nothing at all was found: a line-synced fallback shows now rather than 8 s later.
-    if found.is_none() {
-        for _ in 0..BETTER_RETRY.as_millis() / 100 {
-            if cancelled() {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        found = better(&q).and_then(|hit| vet(&q, hit));
-    }
-    if cancelled() {
-        return None;
+    let Some(found) = walk(&providers, &q, cancelled) else { return };
+    let to_lyrics = |(lines, source): (Vec<Line>, &str)| Lyrics { lines, source: source.into() };
+    // A retry of line-only lyrics that finds nothing (offline, sources down) keeps them for another day.
+    let lyrics = found.map(to_lyrics).or(cached.and_then(|e| e.lyrics));
+    store(cache.as_deref(), &lyrics);
+    let had_words = lyrics.as_ref().is_some_and(|l| word_timed(&l.lines));
+    let had_any = lyrics.is_some();
+    deliver(lyrics);
+    if had_words {
+        return;
     }
 
-    let lyrics = found.map(|(lines, source)| Lyrics { lines, source: source.into() });
-    if let Some(path) = cache {
-        let entry = CacheEntry { lyrics, fetched_at_unix_ms: now_ms() };
-        if let (Some(dir), Ok(json)) = (path.parent(), serde_json::to_vec(&entry)) {
-            let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, json));
+    // Better Lyrics and Boidu fill their caches moments after a miss (the Better Lyrics browser extension, their
+    // backend), so ask them once more: word-timed lyrics replace line-only ones, anything replaces none.
+    for _ in 0..BETTER_RETRY.as_millis() / 100 {
+        if cancelled() {
+            return;
         }
-        return entry.lyrics;
+        std::thread::sleep(Duration::from_millis(100));
     }
-    lyrics
+    let retry: [fn(&Query) -> Found; 2] = [better, boidu];
+    let upgrade = retry.iter().filter_map(|p| p(&q).and_then(|hit| vet(&q, hit))).find(|h| !had_any || word_timed(&h.0));
+    if let Some(hit) = upgrade.filter(|_| !cancelled()) {
+        let lyrics = Some(to_lyrics(hit));
+        store(cache.as_deref(), &lyrics);
+        deliver(lyrics);
+    }
+}
+
+fn store(path: Option<&Path>, lyrics: &Option<Lyrics>) {
+    let Some(path) = path else { return };
+    let entry = CacheEntry { lyrics: lyrics.clone(), fetched_at_unix_ms: now_ms() };
+    if let (Some(dir), Ok(json)) = (path.parent(), serde_json::to_vec(&entry)) {
+        let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(path, json));
+    }
 }
 
 /// HTTPS agent with the app's TLS and user agent; `timeout` bounds a whole request.
@@ -155,10 +226,9 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// Some(lyrics) for a usable entry: positive ones forever, misses for an hour. Corrupt files count as absent.
-fn read_cache(path: &Path) -> Option<Option<Lyrics>> {
-    let e: CacheEntry = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    (e.lyrics.is_some() || now_ms().saturating_sub(e.fetched_at_unix_ms) < NEGATIVE_TTL_MS).then_some(e.lyrics)
+/// The cache entry at `path`, fresh or not; corrupt files count as absent.
+fn read_cache(path: &Path) -> Option<CacheEntry> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 /// Sibling .lrc of the playing file, then "<artist> - <title>.lrc" / "<title>.lrc" in the configured dirs.
@@ -274,9 +344,20 @@ fn walk(providers: &[Provider], q: &Query, cancelled: impl Fn() -> bool) -> Opti
     Some(fallback)
 }
 
-/// Checks every source's answer the same way: Chinese credits dropped (`without_hanzi`), then it must fit the length.
+/// Checks every source's answer the same way: Chinese credits dropped (`without_hanzi`), it must fit the length, and
+/// its text must be LRCLIB's song when LRCLIB has the song: mislabeled entries pass every metadata check (LastWave
+/// served Metallica's "Welcome Home (Sanitarium)" as Elevation Rhythm's "WELCOME HOME", same title, same length).
 fn vet(q: &Query, (lines, source): (Vec<Line>, &'static str)) -> Found {
-    Some((fits(q.dur, without_hanzi(q, lines)?)?, source))
+    let lines = fits(q.dur, without_hanzi(q, lines)?)?;
+    if source != "LRCLIB" {
+        if let Some(reference) = q.reference() {
+            let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+            if same_song(reference, &text) == Some(false) {
+                return None;
+            }
+        }
+    }
+    Some((lines, source))
 }
 
 /// None when a source's reported length (if it reports one) is more than DUR_TOLERANCE_S off the track's.
@@ -379,7 +460,7 @@ fn boidu(q: &Query) -> Found {
 }
 
 fn lrclib(q: &Query) -> Found {
-    let res = json(&format!("{LRCLIB}/api/search?track_name={}&artist_name={}", enc(q.title), enc(q.first)), &[])?;
+    let res = q.lrclib_results()?;
     let synced: Value = res.as_array()?.iter().filter(|x| !str_of(&x["syncedLyrics"]).is_empty()).cloned().collect();
     let hits = picks(
         q,
@@ -388,7 +469,27 @@ fn lrclib(q: &Query) -> Found {
         |x| str_of(&x["artistName"]).to_string(),
         |x| x["duration"].as_f64().unwrap_or(f64::NAN),
     );
-    Some((parse_lrc(str_of(&hits.first()?["syncedLyrics"]))?, "LRCLIB"))
+    // Prefer an upload without a translation; with only translated ones, drop the translation lines of the first.
+    let mut first_translated = None;
+    for lines in hits.iter().filter_map(|x| parse_lrc(str_of(&x["syncedLyrics"]))) {
+        if !translated(&lines) {
+            return Some((lines, "LRCLIB"));
+        }
+        first_translated.get_or_insert(lines);
+    }
+    Some((untranslated(first_translated?), "LRCLIB"))
+}
+
+/// Uploads with a translation under every line put both on one time stamp (several of LRCLIB's "AMAZING!" by
+/// ELEVATION RHYTHM have Portuguese under each English line); the island would then alternate languages.
+fn translated(lines: &[Line]) -> bool {
+    lines.windows(2).filter(|w| w[0].start_ms == w[1].start_ms).count() * 4 >= lines.len()
+}
+
+/// The first line of each time stamp: the sung one, the translation under it dropped.
+fn untranslated(mut lines: Vec<Line>) -> Vec<Line> {
+    lines.dedup_by_key(|l| l.start_ms);
+    lines
 }
 
 fn lastwave(q: &Query) -> Found {
@@ -486,7 +587,8 @@ mod tests {
 
     #[test]
     fn walk_prefers_words_then_first_lines() {
-        let q = Query { title: "t", artist: "a", first: "a", album: "", dur: 1 };
+        let q = Query::new("t", "a", "", 1);
+        q.lrclib.set(None).unwrap();
         let source = |p: &[Provider]| walk(p, &q, || false).map(|f| f.map(|f| f.1));
         assert_eq!(source(&[(miss, true), (line_a, true), (line_b, true), (word, true), (unreachable, false)]), Some(Some("w")));
         assert_eq!(source(&[(line_a, true), (miss, true), (line_b, true), (unreachable, false)]), Some(Some("a")));
@@ -497,7 +599,7 @@ mod tests {
 
     #[test]
     fn strict_length() {
-        let q = Query { title: "t", artist: "a", first: "a", album: "", dur: 199 };
+        let q = Query::new("t", "a", "", 199);
         let at = |start_ms: u64, end_ms: Option<u64>| vec![Line { start_ms, end_ms, text: "a".into(), words: Vec::new() }];
         assert!(fits(199, at(201_000, Some(202_000))).is_some(), "within the tolerance");
         assert!(fits(199, at(203_000, None)).is_none(), "a line after the end belongs to a longer version");
@@ -517,7 +619,7 @@ mod tests {
     #[test]
     fn drops_hanzi_only_for_songs_without_hanzi() {
         let l = |t: &str| Line { start_ms: 0, end_ms: None, text: t.into(), words: Vec::new() };
-        let west = Query { title: "Time", artist: "Hans Zimmer", first: "Hans Zimmer", album: "", dur: 275 };
+        let west = Query::new("Time", "Hans Zimmer", "", 275);
         // QQ's placeholder for songs it has no lyrics for: nothing left, so the next source / the title shows.
         assert!(without_hanzi(&west, vec![l("此歌曲为没有填词的纯音乐，请您欣赏")]).is_none());
         // The artist's Chinese name, added as a credit line to an English song, goes.
@@ -528,10 +630,10 @@ mod tests {
         assert_eq!(without_hanzi(&west, vec![l("夢ならばどれほどよかったでしょう")]).unwrap().len(), 1);
         assert_eq!(without_hanzi(&west, vec![l("사랑 愛")]).unwrap().len(), 1);
         // A Chinese song keeps everything.
-        let cn = Query { title: "晴天", artist: "周杰倫", first: "周杰倫", album: "", dur: 269 };
+        let cn = Query::new("晴天", "周杰倫", "", 269);
         assert_eq!(without_hanzi(&cn, vec![l("故事的小黄花")]).unwrap().len(), 1);
         // ...also under an English name: Chinese lines are then the song itself, not added credits.
-        let en = Query { title: "Unbreakable Love", artist: "Eric Chou", first: "Eric Chou", album: "", dur: 260 };
+        let en = Query::new("Unbreakable Love", "Eric Chou", "", 260);
         let song = vec![l("親愛的你躲在哪裡發呆"), l("有甚麼心事還無法釋懷"), l("Woo oh ah"), l("")];
         assert_eq!(without_hanzi(&en, song).unwrap().len(), 4);
         // Bilingual lyrics: a translation under each Chinese line.
@@ -550,20 +652,46 @@ mod tests {
     }
 
     #[test]
-    fn negative_cache_expires() {
+    fn translation_lines_dropped() {
+        // From LRCLIB 36931938 ("AMAZING!", ELEVATION RHYTHM): Portuguese under each English line, same stamp.
+        let both = parse_lrc(
+            "[00:07.04]I was headed for hell until He rescued me\n\
+             [00:07.04]Eu estava indo para o inferno até que Ele me resgatou\n\
+             [00:10.73]I was stuck in my shame, but now, I've been set free\n\
+             [00:10.73]Eu estava preso na minha vergonha, mas agora fui libertado",
+        )
+        .unwrap();
+        assert!(translated(&both));
+        let sung: Vec<_> = untranslated(both).into_iter().map(|l| l.text).collect();
+        assert_eq!(sung, ["I was headed for hell until He rescued me", "I was stuck in my shame, but now, I've been set free"]);
+        // A repeated chorus on several stamps, and one shared stamp among many lines, are not translations.
+        let chorus = parse_lrc("[00:01.00][00:09.00]Chorus\n[00:05.00]Verse\n[00:13.00]Bridge").unwrap();
+        assert!(!translated(&chorus));
+        let one_pair =
+            parse_lrc("[00:01.00]a\n[00:01.00](b)\n[00:02.00]c\n[00:03.00]d\n[00:04.00]e\n[00:05.00]f\n[00:06.00]g").unwrap();
+        assert!(!translated(&one_pair));
+    }
+
+    #[test]
+    fn cache_freshness() {
+        let now = now_ms();
+        let entry = |words: Option<bool>, age: u64| CacheEntry {
+            lyrics: words.map(|w| Lyrics { lines: lines(w), source: "s".into() }),
+            fetched_at_unix_ms: now - age,
+        };
+        assert!(entry(Some(true), 365 * LINE_ONLY_TTL_MS).fresh(now), "word-timed lyrics keep");
+        assert!(entry(Some(false), LINE_ONLY_TTL_MS - 1).fresh(now));
+        assert!(!entry(Some(false), LINE_ONLY_TTL_MS + 1).fresh(now), "line-only lyrics are retried after a day");
+        assert!(entry(None, NEGATIVE_TTL_MS - 1).fresh(now));
+        assert!(!entry(None, NEGATIVE_TTL_MS + 1).fresh(now), "misses are retried after an hour");
+
         let dir = std::env::temp_dir().join(format!("lyrics-island-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("c.json");
-        let write = |at: u64| {
-            std::fs::write(&path, serde_json::to_vec(&CacheEntry { lyrics: None, fetched_at_unix_ms: at }).unwrap())
-                .unwrap()
-        };
-        write(now_ms());
-        assert_eq!(read_cache(&path), Some(None));
-        write(now_ms() - NEGATIVE_TTL_MS - 1);
-        assert_eq!(read_cache(&path), None);
+        std::fs::write(&path, serde_json::to_vec(&entry(Some(false), 0)).unwrap()).unwrap();
+        assert!(read_cache(&path).unwrap().lyrics.is_some());
         std::fs::write(&path, b"{not json").unwrap();
-        assert_eq!(read_cache(&path), None);
+        assert!(read_cache(&path).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

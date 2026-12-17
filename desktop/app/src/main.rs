@@ -152,8 +152,9 @@ impl App {
             self.cancel = cancel.clone();
             let (t, dirs, gen, proxy) = (t.clone(), self.cfg.lrc_dirs.clone(), self.lyrics_gen, self.proxy.clone());
             std::thread::spawn(move || {
-                let lyrics = lyrics::fetch(&t, &dirs, &cancel);
-                let _ = proxy.send_event(AppEvent::Lyrics(gen, lyrics));
+                lyrics::fetch(&t, &dirs, &cancel, |lyrics| {
+                    let _ = proxy.send_event(AppEvent::Lyrics(gen, lyrics));
+                });
             });
         }
     }
