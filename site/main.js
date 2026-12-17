@@ -58,7 +58,7 @@ const ID_TEXT = [
   [".qa details:nth-of-type(2) summary", "Apakah bisa dengan aplikasi musikku?"],
   [".qa details:nth-of-type(2) p", "Kemungkinan besar bisa. Di Windows dan Linux, aplikasi ini bekerja dengan hampir semua aplikasi musik atau browser yang sedang memutar lagu. Di Mac, bisa dengan Spotify dan Apple Music."],
   [".qa details:nth-of-type(3) summary", "Liriknya dari mana?"],
-  [".qa details:nth-of-type(3) p", "Dari perpustakaan lirik gratis di internet, seperti LRCLIB, NetEase Cloud Music, dan QQ Music, totalnya sebelas. Kalau kamu punya file lirik sendiri, aplikasi ini bisa memakainya lebih dulu."],
+  [".qa details:nth-of-type(3) p", "Dari perpustakaan lirik gratis di internet, seperti LRCLIB, NetEase Cloud Music, dan QQ Music, totalnya dua belas. Kalau kamu punya file lirik sendiri, aplikasi ini bisa memakainya lebih dulu."],
   [".qa details:nth-of-type(4) summary", "Bagaimana kalau lagunya tidak punya lirik?"],
   [".qa details:nth-of-type(4) p", "Gelembungnya menampilkan judul lagu dan nama penyanyinya, jadi tidak pernah kosong."],
   [".qa details:nth-of-type(5) summary", "Apakah aplikasi ini mengumpulkan data tentangku?"],

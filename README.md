@@ -28,7 +28,7 @@
 
 ## Highlights
 
-- **Word-by-word lyrics** from eleven free lyrics libraries, or your own `.lrc` files, in any language: Chinese songs listed under an English name included.
+- **Word-by-word lyrics** from twelve free lyrics libraries, or your own `.lrc` files, in any language: Chinese songs listed under an English name included.
 - **Works with your player**: Spotify, YouTube Music, Apple Music, SoundCloud, and nearly any app or browser on Windows and Linux (Spotify and Apple Music on a Mac).
 - **Drag it anywhere**: it lines up left, centre or right, and always stays clear of the taskbar, panels and the Dock.
 - **Click to open** a card with album art, the lines around the current one, a seek bar and playback buttons.
