@@ -75,7 +75,7 @@ const ABOUT_ROWS: [(&str, &str, usize); 3] = [
     ("Created by yoelngl", "github.com/yoelngl/lyrics-island · MIT License", 1),
     (
         "Lyrics provided by",
-        "LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, Kugou, NetEase Cloud Music, QQ Music, LastWave and lrc mux",
+        "LRCLIB, Lyrics+, BetterLyrics, Boidu, LiMusic, lrc.red, Kugou, NetEase Cloud Music, QQ Music, LastWave and lrc mux",
         2,
     ),
 ];

@@ -23,6 +23,7 @@ const LIMUSIC: &str = "https://lyrics.limusic.app";
 const UNISON: &str = "https://unison.betterlyrics.org/lyrics";
 const LYRICSPLUS: &str = "https://lyricsplus.binimum.org/v2/lyrics/get";
 const BETTER_API: &str = "https://api.betterlyrics.org";
+const BOIDU: &str = "https://lyrics-api.boidu.dev/getLyrics";
 const LRC_RED: &str = "https://lrc.red";
 const KUGOU: &str = "https://lyrics.kugou.com";
 const LRCLIB: &str = "https://lrclib.net";
@@ -76,12 +77,13 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     let q = Query { title: &title, artist: &artist, first: first_artist(&artist), album: &track.album, dur };
     // Line-only sources (false) are skipped once a line-synced fallback is in hand.
-    let providers: [Provider; 11] = [
+    let providers: [Provider; 12] = [
         (limusic, true),
         (unison, true),
         (lyricsplus, true),
         (lrc_red, true),
         (better, true),
+        (boidu, true),
         (lrclib, true),
         (netease, true),
         (qq, false),
@@ -365,6 +367,15 @@ fn better(q: &Query) -> Found {
     let ttml = res["ttml"].as_str()?;
     same_length(q, ttml_duration(ttml))?;
     Some((parse_ttml(ttml)?, "Better Lyrics"))
+}
+
+/// Better Lyrics' backend (Limusic credits it as "boidu"), TTML: keyless for the queries it has cached, a miss is
+/// 401 -> None. Its cache matches on the exact query; first artist without album hits most often.
+fn boidu(q: &Query) -> Found {
+    let res = json(&format!("{BOIDU}?s={}&a={}&d={}", enc(q.title), enc(q.first), q.dur), &[])?;
+    let ttml = res["ttml"].as_str()?;
+    same_length(q, ttml_duration(ttml))?;
+    Some((parse_ttml(ttml)?, "Boidu"))
 }
 
 fn lrclib(q: &Query) -> Found {

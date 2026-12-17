@@ -71,7 +71,7 @@ const ID_TEXT = [
   [".end-cta > p:not(.fine)", "Tampilkan liriknya di layarmu dalam semenit."],
   [".foot-row p:not(.made)", `<a href="https://github.com/${REPO}" rel="noopener">Kode sumber</a> · <a href="https://github.com/${REPO}/issues" rel="noopener">Laporkan masalah</a>`],
   [".made", `Dibuat dengan ${HEART} oleh <a href="${GH}" rel="noopener">yoelngl</a>`],
-  [".credits p:nth-child(1)", "Lirik berkat perpustakaan lirik gratis LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave, dan lrc mux."],
+  [".credits p:nth-child(1)", "Lirik berkat perpustakaan lirik gratis LRCLIB, Lyrics+, BetterLyrics, Boidu, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave, dan lrc mux."],
   [".credits p:nth-child(2)", "Lagu di tur: Never Lost dan Great Is oleh Elevation Worship, Washed oleh Elevation Rhythm. Lirik dari LastWave."],
   [".guides a[href='/spotify-lyrics-on-desktop/']", "Lirik Spotify di desktop (bahasa Inggris)"],
   [".guides a[href='/youtube-music-lyrics-on-pc/']", "Lirik YouTube Music di PC (bahasa Inggris)"],

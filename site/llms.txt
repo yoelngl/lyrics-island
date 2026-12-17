@@ -4,7 +4,7 @@
 
 - Free and open source: no account, no ads, no tracking.
 - Works with Spotify, YouTube Music, Apple Music, SoundCloud and most other music apps and browsers on Windows and Linux; on a Mac it works with Spotify and Apple Music.
-- Lyrics come from free lyrics libraries: LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave and lrc mux. It can use your own lyrics files first.
+- Lyrics come from free lyrics libraries: LRCLIB, Lyrics+, BetterLyrics, Boidu, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave and lrc mux. It can use your own lyrics files first.
 - The bubble can be dragged anywhere, opened into a card with playback controls, and shows one or two lines.
 - Light and dark themes, or follows the system. Updates itself.
 
