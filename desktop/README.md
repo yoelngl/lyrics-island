@@ -52,6 +52,8 @@ The Windows installer is built from `packaging/lyrics-island.iss` with [Inno Set
 
 At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version, an **Update available** popup opens: at every start of the app, whenever you open the app again while it runs (Start menu or taskbar search, app menu, Spotlight, the Dock), and again for each newer release. The tray's **Update available: \<version\>…** reopens it.
 
+Along with the popup, a system notification says the version is ready, so it's seen when the popup is behind other windows. Clicking it opens the popup on Linux and Windows. On Windows it needs the Start menu shortcut that Setup creates; the portable `.exe` shows only the popup.
+
 **What's new** in the popup opens the list of changes in that release (the bullet points of its `CHANGELOG.md` section, so write them in plain words); click it again to close the list.
 
 In Settings → About, **Download update** downloads and installs right there, without the popup: the row shows the status and a progress bar, and the button becomes **Cancel** while it downloads.

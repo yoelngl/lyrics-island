@@ -38,8 +38,9 @@ Source: "..\target\release\lyrics-island.exe"; DestDir: "{app}"; Flags: ignoreve
 Source: "lyrics-island.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Lyrics Island"; Filename: "{app}\lyrics-island.exe"; IconFilename: "{app}\lyrics-island.ico"
-Name: "{userdesktop}\Lyrics Island"; Filename: "{app}\lyrics-island.exe"; IconFilename: "{app}\lyrics-island.ico"; Tasks: desktopicon
+; AppUserModelID matches notify::APP_ID: Windows shows the app's toasts only for an id a Start menu shortcut carries.
+Name: "{userprograms}\Lyrics Island"; Filename: "{app}\lyrics-island.exe"; IconFilename: "{app}\lyrics-island.ico"; AppUserModelID: "yoelngl.LyricsIsland"
+Name: "{userdesktop}\Lyrics Island"; Filename: "{app}\lyrics-island.exe"; IconFilename: "{app}\lyrics-island.ico"; Tasks: desktopicon; AppUserModelID: "yoelngl.LyricsIsland"
 
 [Run]
 Filename: "{app}\lyrics-island.exe"; Description: "Start Lyrics Island"; Flags: nowait postinstall skipifsilent

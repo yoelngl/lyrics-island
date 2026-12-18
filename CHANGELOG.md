@@ -2,6 +2,10 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
+## [Unreleased]
+
+- When an update is found, you also get a system notification, so you see it even if the update window is behind other windows. Click it to open the update window.
+
 ## [0.4.4] - 2026-12-17
 
 - More songs get word-by-word lyrics: a new free lyrics library, Boidu (the one behind Better Lyrics), is now asked too.

@@ -10,6 +10,7 @@ mod instance;
 mod lyrics;
 mod media;
 mod model;
+mod notify;
 mod tray;
 mod ui;
 mod update;
@@ -507,6 +508,9 @@ impl ApplicationHandler<AppEvent> for App {
                 self.update = Some(u);
                 if announce {
                     self.show_update(event_loop);
+                    if let Some(u) = &self.update {
+                        notify::update(&u.version, &self.proxy);
+                    }
                 }
             }
             AppEvent::UpdateProgress(p) => match p {
@@ -559,6 +563,13 @@ fn main() {
     let Some(mut instance_guard) = instance::InstanceGuard::try_lock(open_settings_on_start) else {
         return;
     };
+    // Same id as the installer's shortcut, so toasts and the taskbar button belong to the app.
+    #[cfg(windows)]
+    unsafe {
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(
+            notify::APP_ID,
+        ));
+    }
 
     #[allow(unused_mut)]
     let mut builder = EventLoop::<AppEvent>::with_user_event();
