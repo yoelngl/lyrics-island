@@ -135,8 +135,9 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v11: older entries may hold another song's lyrics (text unchecked) or a translation under each line.
-        let key = format!("v11\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v12: older entries may hold another song's lyrics (text unchecked), a translation under each line, or
+        // video captions.
+        let key = format!("v12\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     let cached = cache.as_deref().and_then(read_cache);
@@ -404,6 +405,9 @@ fn walk(
 /// served Metallica's "Welcome Home (Sanitarium)" as Elevation Rhythm's "WELCOME HOME", same title, same length).
 fn vet(q: &Query, (lines, source): (Vec<Line>, &'static str)) -> Found {
     let lines = fits(q.dur, without_hanzi(q, lines)?)?;
+    if captioned(&lines) {
+        return None;
+    }
     let lines = if translated(&lines) { untranslated(lines) } else { lines };
     if source != "LRCLIB" {
         if let Some(reference) = q.reference() {
@@ -527,7 +531,8 @@ fn lrclib(q: &Query) -> Found {
     );
     // Uploads without a translation first, of those the most fully timed (closer length on a tie); with only
     // translated ones, the first with its translation lines dropped.
-    let parsed: Vec<Vec<Line>> = hits.iter().filter_map(|x| parse_lrc(str_of(&x["syncedLyrics"]))).collect();
+    let parsed: Vec<Vec<Line>> =
+        hits.iter().filter_map(|x| parse_lrc(str_of(&x["syncedLyrics"]))).filter(|l| !captioned(l)).collect();
     let best = parsed.iter().filter(|l| !translated(l)).min_by_key(|l| longest_gap(l)).cloned();
     let lines = best.or_else(|| parsed.into_iter().next().map(untranslated))?;
     Some((lines, "LRCLIB"))
@@ -537,6 +542,13 @@ fn lrclib(q: &Query) -> Found {
 /// ELEVATION RHYTHM have Portuguese under each English line); the island would then alternate languages.
 fn translated(lines: &[Line]) -> bool {
     lines.windows(2).filter(|w| w[0].start_ms == w[1].start_ms).count() * 4 >= lines.len()
+}
+
+/// Video captions uploaded as lyrics tag sounds in brackets, often mid-line: LRCLIB has "Ketika [bernyanyi]",
+/// "hatiku [musik] sesat". Such answers are skipped.
+fn captioned(lines: &[Line]) -> bool {
+    let tag = |s: &str| s.find(']').is_some_and(|e| e > 0 && s[..e].chars().all(|c| c.is_alphabetic() || c == ' '));
+    lines.iter().any(|l| l.text.split('[').skip(1).any(tag))
 }
 
 /// The first line of each time stamp: the sung one, the translation under it dropped.
@@ -753,6 +765,14 @@ mod tests {
         let one_pair =
             parse_lrc("[00:01.00]a\n[00:01.00](b)\n[00:02.00]c\n[00:03.00]d\n[00:04.00]e\n[00:05.00]f\n[00:06.00]g").unwrap();
         assert!(!translated(&one_pair));
+    }
+
+    #[test]
+    fn captions_skipped() {
+        let caps = parse_lrc("[00:03.93][musik]\n[00:17.84]Ketika [bernyanyi]\n[00:19.64]hatiku [musik] sesat").unwrap();
+        assert!(captioned(&caps));
+        assert!(vet(&Query::new("x", "y", "", 60), (caps, "LRCLIB")).is_none());
+        assert!(!captioned(&parse_lrc("[00:01.00]Arrays [0] and [1]\n[00:02.00]Plain line").unwrap()));
     }
 
     #[test]
