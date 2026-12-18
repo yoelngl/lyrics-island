@@ -135,8 +135,8 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v9: older entries may hold another song's lyrics (text unchecked) or LRCLIB lyrics with a translation.
-        let key = format!("v10\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v11: older entries may hold another song's lyrics (text unchecked) or a translation under each line.
+        let key = format!("v11\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     let cached = cache.as_deref().and_then(read_cache);
@@ -398,11 +398,13 @@ fn walk(
     })
 }
 
-/// Checks every source's answer the same way: Chinese credits dropped (`without_hanzi`), it must fit the length, and
+/// Checks every source's answer the same way: Chinese credits and translation lines dropped (LastWave relays
+/// LRCLIB's translated uploads), it must fit the length, and
 /// its text must be LRCLIB's song when LRCLIB has the song: mislabeled entries pass every metadata check (LastWave
 /// served Metallica's "Welcome Home (Sanitarium)" as Elevation Rhythm's "WELCOME HOME", same title, same length).
 fn vet(q: &Query, (lines, source): (Vec<Line>, &'static str)) -> Found {
     let lines = fits(q.dur, without_hanzi(q, lines)?)?;
+    let lines = if translated(&lines) { untranslated(lines) } else { lines };
     if source != "LRCLIB" {
         if let Some(reference) = q.reference() {
             let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
@@ -741,6 +743,8 @@ mod tests {
         )
         .unwrap();
         assert!(translated(&both));
+        let (vetted, _) = vet(&Query::new("AMAZING!", "ELEVATION RHYTHM", "", 263), (both.clone(), "LRCLIB")).unwrap();
+        assert_eq!(vetted.len(), 2, "every source's answer loses its translation lines");
         let sung: Vec<_> = untranslated(both).into_iter().map(|l| l.text).collect();
         assert_eq!(sung, ["I was headed for hell until He rescued me", "I was stuck in my shame, but now, I've been set free"]);
         // A repeated chorus on several stamps, and one shared stamp among many lines, are not translations.

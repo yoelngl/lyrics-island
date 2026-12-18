@@ -1787,7 +1787,9 @@ fn pick(lines: &[Line], t: i64) -> (Option<usize>, bool) {
     let (cur, next) = (&lines[i], lines.get(i + 1));
     let start = cur.start_ms as i64;
     let end = match (cur.end_ms, next) {
-        (Some(e), Some(n)) if n.start_ms as i64 - (e as i64) < 3000 => Some(n.start_ms as i64),
+        // Some sources end a line at its last syllable, so a held note looks like a pause: only a 10 s silence is
+        // an instrumental break that shows the title (LastWave's "More Than Able" has 42 pauses of 3-9.8 s).
+        (Some(e), Some(n)) if n.start_ms as i64 - (e as i64) < 10_000 => Some(n.start_ms as i64),
         (e, _) => e.map(|e| e as i64),
     };
     let max = match (end, next) {
@@ -1918,6 +1920,8 @@ mod tests {
         assert_eq!(pick(&ended, 7000), (Some(1), false));
         assert_eq!(pick(&ended, 27999), (Some(2), true));
         assert_eq!(pick(&ended, 28000), (Some(2), false));
+        let held = [line(0, Some(1000), "a"), line(9500, None, "b")];
+        assert_eq!(pick(&held, 9000), (Some(0), true), "a held note is no instrumental break");
 
         let open = [line(0, None, "x"), line(30000, None, "y"), line(31000, None, "")];
         assert_eq!(pick(&open, 8999), (Some(0), true));
