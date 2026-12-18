@@ -103,10 +103,16 @@ fn windows(body: &str) -> windows::core::Result<()> {
 #[cfg(target_os = "macos")]
 #[allow(deprecated)] // UserNotifications needs a signed app with an authorization prompt; this works ad-hoc signed
 fn macos(body: &str) {
+    use objc2::rc::Retained;
+    use objc2::{msg_send, ClassType};
     use objc2_foundation::{NSString, NSUserNotification, NSUserNotificationCenter};
 
+    // nil outside an app bundle (the bare binary from cargo); objc2's typed getter would panic on that.
+    let center: Option<Retained<NSUserNotificationCenter>> =
+        unsafe { msg_send![NSUserNotificationCenter::class(), defaultUserNotificationCenter] };
+    let Some(center) = center else { return };
     let n = NSUserNotification::new();
     n.setTitle(Some(&NSString::from_str(TITLE)));
     n.setInformativeText(Some(&NSString::from_str(body)));
-    NSUserNotificationCenter::defaultUserNotificationCenter().deliverNotification(&n);
+    center.deliverNotification(&n);
 }
