@@ -578,6 +578,16 @@ impl Island {
         !self.source_rows.is_empty()
     }
 
+    /// Corner radius of the menu and source list at logical height `h`: the pill's round ends at the pill's height,
+    /// easing to concentric with the rows (row radius plus padding) once fully open, so the open panel's corner sits
+    /// exactly `MENU_PAD` from every row's corner whatever the pill's font size or rows.
+    fn list_corner(&self, h: f32) -> f32 {
+        let (open, pill) = (MENU_ROW_R + MENU_PAD, self.pill_h / 2.0);
+        let (_, full) = self.card_size();
+        let t = ((h - self.pill_h) / (full - self.pill_h).max(1.0)).clamp(0.0, 1.0);
+        pill + (open - pill) * t
+    }
+
     /// Source list `(columns, rows per column, width, height)` in logical px.
     fn sources_grid(&self) -> (usize, usize, f32, f32) {
         let n = self.source_rows.len().max(1);
@@ -898,9 +908,7 @@ impl Island {
         let (s, now) = (c.scale, c.now);
         let win_size = (pm.width(), pm.height());
         let (ox, oy, w, h) = self.shape_rect(win_size, s, c.anchor_x, c.expand_up, now);
-        // The menu panel's corner is concentric with its rows, but never below the pill's own half-height, so the
-        // pill keeps its round ends while the menu opens and closes around it.
-        let corner = if self.panel == Panel::Card { 30.0 } else { (MENU_ROW_R + MENU_PAD).max(self.pill_h / 2.0) };
+        let corner = if self.panel == Panel::Card { 30.0 } else { self.list_corner(h / s) };
         let radius = (h / 2.0).min(corner * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
         let pal = Palette::for_theme(c.light, c.art_frost.is_some());
@@ -1741,6 +1749,14 @@ mod tests {
         assert_eq!(isl.hit_at(MENU_W / 2.0, last, true, true, true), Some(Hit::Menu(MenuItem::Quit)));
         assert_eq!(isl.hit_at(MENU_W / 2.0, MENU_H - 2.0, true, true, true), None);
         assert_eq!(isl.hit_at(MENU_W + 4.0, first, true, true, true), None);
+
+        // Open, the corner is concentric with the rows for any pill height (font size, two rows); at the pill's
+        // height it is the pill's round end.
+        for pill_h in [PILL_H, 54.0, 80.0] {
+            isl.pill_h = pill_h;
+            assert_eq!(isl.list_corner(MENU_H), MENU_ROW_R + MENU_PAD, "pill {pill_h}");
+            assert_eq!(isl.list_corner(pill_h), pill_h / 2.0);
+        }
     }
 
     #[test]
