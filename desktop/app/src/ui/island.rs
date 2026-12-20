@@ -10,7 +10,7 @@ use tiny_skia::{
 
 use super::text::{style, Label, Rgba, Style, Text};
 use super::{ease_in_out_quad, ease_out_quart, ease_out_quad, ease_out_spring, rrect, Anim};
-use crate::model::Command;
+use crate::model::{Command, LyricsSet};
 
 pub const PILL_H: f32 = 34.0;
 pub const PILL_MIN_W: f32 = 184.0;
@@ -61,6 +61,22 @@ const MENU_ROW_H: f32 = 34.0;
 /// Menu rows are rounded rectangles, not pills; the panel's corner stays concentric with them across MENU_PAD.
 const MENU_ROW_R: f32 = 8.0;
 const MENU_H: f32 = MENU_PAD * 2.0 + MENU_ROW_H * MENU.len() as f32;
+/// The source list: one column this wide up to `SOURCES_COL_ROWS` rows, else two across the card's width.
+const SOURCES_W: f32 = 300.0;
+/// Rows that fit in a column within `EXPANDED_H` (the island canvas is sized for the card).
+const SOURCES_COL_ROWS: usize = ((EXPANDED_H - 2.0 * MENU_PAD) / MENU_ROW_H) as usize;
+const BEST_MATCH: &str = "Best match";
+
+/// What the expanded shape shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The now-playing card.
+    Card,
+    /// The right-click menu.
+    Menu,
+    /// The lyrics source list, opened from the card's source line.
+    Sources,
+}
 
 const TITLE: Style = style(14.67, 18.0, 700);
 const ARTIST: Style = style(13.33, 17.0, 400);
@@ -69,6 +85,7 @@ const CUR: Style = style(17.33, 22.0, 700);
 const TIME: Style = style(11.33, 14.0, 400);
 const CREDIT: Style = style(10.67, 14.0, 400);
 const MENU_LABEL: Style = style(13.33, 18.0, 400);
+const SOURCE_TAG: Style = style(11.33, 18.0, 400);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -77,6 +94,10 @@ pub enum Hit {
     PrevLine,
     NextLine,
     Menu(MenuItem),
+    /// The card's "Lyrics · source" line: opens the source list.
+    Credit,
+    /// Source list row: 0 is the best match, `i + 1` is `LyricsSet::all[i]`.
+    Source(usize),
 }
 
 /// Logical height of the compact pill for a point size, never shorter than `PILL_H`.
@@ -363,11 +384,16 @@ impl Bars {
 
 pub struct Island {
     pub expanded: bool,
-    /// The expanded shape shows the right-click menu instead of the now-playing card.
-    pub menu: bool,
+    pub panel: Panel,
     /// Which pill point stays fixed as the pill and card grow: 0.0 left edge (grows right), 0.5 center, 1.0 right edge.
     pub align: f32,
     menu_labels: [Label; MENU.len()],
+    /// Source list rows (name, "words" / "lines"), the best match first; empty without lyrics.
+    source_rows: Vec<(Label, Label)>,
+    /// The checked source list row: the user's pick, else the best match.
+    source_checked: usize,
+    /// Logical width of the credit line at its last layout, for hit testing.
+    credit_w: f32,
     pub w: Anim,
     pub h: Anim,
     compact_a: Anim,
@@ -411,13 +437,16 @@ impl Island {
     pub fn new(now: Instant) -> Self {
         Self {
             expanded: false,
-            menu: false,
+            panel: Panel::Card,
             align: 0.5,
             menu_labels: std::array::from_fn(|i| {
                 let mut l = Label::new();
                 l.set(MENU[i].1);
                 l
             }),
+            source_rows: Vec::new(),
+            source_checked: 0,
+            credit_w: 0.0,
             w: Anim::new(PILL_MIN_W, now),
             h: Anim::new(PILL_H, now),
             compact_a: Anim::new(1.0, now),
@@ -520,31 +549,64 @@ impl Island {
         self.h.set(self.pill_h, 240, 0, ease_out_quart, now);
     }
 
-    pub fn expand(&mut self, now: Instant) {
-        self.open(now, false);
+    /// Lists a song's lyrics sources in the source list. An open list grows as sources arrive; with none left (a new
+    /// song) it goes back to the card.
+    pub fn set_sources(&mut self, set: Option<&LyricsSet>, now: Instant) {
+        let rows = set.map_or(0, |s| s.all.len() + 1);
+        if self.source_rows.len() != rows && self.expanded && self.panel == Panel::Sources {
+            self.source_rows.resize_with(rows, || (Label::new(), Label::new()));
+            if rows == 0 {
+                self.open(now, Panel::Card);
+            } else {
+                let (w, h) = self.card_size();
+                self.w.set(w, 240, 0, ease_out_quart, now);
+                self.h.set(h, 240, 0, ease_out_quart, now);
+            }
+        }
+        self.source_rows.resize_with(rows, || (Label::new(), Label::new()));
+        let Some(set) = set else { return };
+        self.source_rows[0].0.set(BEST_MATCH);
+        for ((name, tag), l) in self.source_rows[1..].iter_mut().zip(&set.all) {
+            name.set(&l.source);
+            tag.set(if l.lines.iter().any(|l| !l.words.is_empty()) { "words" } else { "lines" });
+        }
+        self.source_checked = if set.pinned { set.shown + 1 } else { 0 };
     }
 
-    pub fn open_menu(&mut self, now: Instant) {
-        self.open(now, true);
+    /// Whether the card's source line opens a source list.
+    pub fn has_sources(&self) -> bool {
+        !self.source_rows.is_empty()
     }
 
-    /// Logical size of the expanded shape for the current mode.
+    /// Source list `(columns, rows per column, width, height)` in logical px.
+    fn sources_grid(&self) -> (usize, usize, f32, f32) {
+        let n = self.source_rows.len().max(1);
+        let cols = if n <= SOURCES_COL_ROWS { 1 } else { 2 };
+        let rows = n.div_ceil(cols);
+        let w = if cols == 1 { SOURCES_W } else { EXPANDED_W };
+        (cols, rows, w, MENU_PAD * 2.0 + MENU_ROW_H * rows as f32)
+    }
+
+    /// Logical size of the expanded shape for the current panel.
     fn card_size(&self) -> (f32, f32) {
-        if self.menu {
-            (MENU_W, MENU_H)
-        } else {
-            (EXPANDED_W, EXPANDED_H)
+        match self.panel {
+            Panel::Card => (EXPANDED_W, EXPANDED_H),
+            Panel::Menu => (MENU_W, MENU_H),
+            Panel::Sources => {
+                let (_, _, w, h) = self.sources_grid();
+                (w, h)
+            }
         }
     }
 
-    /// Expands into the card or the menu; switching while expanded morphs and cross-fades the content.
-    fn open(&mut self, now: Instant, menu: bool) {
-        if self.expanded && self.menu == menu {
+    /// Expands into `panel`; switching while expanded morphs and cross-fades the content.
+    pub fn open(&mut self, now: Instant, panel: Panel) {
+        if self.expanded && self.panel == panel {
             return;
         }
         let switching = self.expanded;
         self.expanded = true;
-        self.menu = menu;
+        self.panel = panel;
         self.pressed = None;
         self.focus = None;
         self.left_at = None;
@@ -740,12 +802,31 @@ impl Island {
         if !self.expanded {
             return None;
         }
-        if self.menu {
-            let row = ((y - MENU_PAD) / MENU_ROW_H).floor();
-            if !(MENU_PAD..=MENU_W - MENU_PAD).contains(&x) || row < 0.0 {
-                return None;
+        match self.panel {
+            Panel::Menu => {
+                let row = ((y - MENU_PAD) / MENU_ROW_H).floor();
+                if !(MENU_PAD..=MENU_W - MENU_PAD).contains(&x) || row < 0.0 {
+                    return None;
+                }
+                return MENU.get(row as usize).map(|&(item, _)| Hit::Menu(item));
             }
-            return MENU.get(row as usize).map(|&(item, _)| Hit::Menu(item));
+            Panel::Sources => {
+                let (cols, rows, w, _) = self.sources_grid();
+                let col_w = (w - 2.0 * MENU_PAD) / cols as f32;
+                let (col, row) = (((x - MENU_PAD) / col_w).floor(), ((y - MENU_PAD) / MENU_ROW_H).floor());
+                if !(0.0..cols as f32).contains(&col) || !(0.0..rows as f32).contains(&row) {
+                    return None;
+                }
+                let i = col as usize * rows + row as usize;
+                return (i < self.source_rows.len()).then_some(Hit::Source(i));
+            }
+            Panel::Card => {}
+        }
+        if self.has_sources()
+            && (CREDIT_Y - 8.0..=CREDIT_Y + 22.0).contains(&y)
+            && (x - EXPANDED_W / 2.0).abs() <= self.credit_w / 2.0 + 16.0
+        {
+            return Some(Hit::Credit);
         }
         if let Some(&(_, cmd)) = BUTTONS
             .iter()
@@ -781,21 +862,28 @@ impl Island {
 
     /// Cycles keyboard focus forward (`Tab`) or backward (`Shift+Tab`) through active expanded controls.
     pub fn move_focus(&mut self, reverse: bool, has_prev: bool, has_next: bool, has_len: bool) {
-        let mut items = Vec::with_capacity(MENU.len());
-        if self.menu {
-            items.extend(MENU.iter().map(|&(item, _)| Hit::Menu(item)));
+        let mut items = Vec::with_capacity(MENU.len().max(self.source_rows.len()));
+        match self.panel {
+            Panel::Menu => items.extend(MENU.iter().map(|&(item, _)| Hit::Menu(item))),
+            Panel::Sources => items.extend((0..self.source_rows.len()).map(Hit::Source)),
+            Panel::Card => {
+                if has_prev {
+                    items.push(Hit::PrevLine);
+                }
+                if has_next {
+                    items.push(Hit::NextLine);
+                }
+                if has_len {
+                    items.push(Hit::Progress);
+                }
+                items.extend(BUTTONS.iter().map(|&(_, cmd)| Hit::Button(cmd)));
+                if self.has_sources() {
+                    items.push(Hit::Credit);
+                }
+            }
         }
-        if has_prev && !self.menu {
-            items.push(Hit::PrevLine);
-        }
-        if has_next && !self.menu {
-            items.push(Hit::NextLine);
-        }
-        if has_len && !self.menu {
-            items.push(Hit::Progress);
-        }
-        if !self.menu {
-            items.extend(BUTTONS.iter().map(|&(_, cmd)| Hit::Button(cmd)));
+        if items.is_empty() {
+            return;
         }
         let next = match self.focus.and_then(|cur| items.iter().position(|&item| item == cur)) {
             Some(i) if reverse => items[(i + items.len() - 1) % items.len()],
@@ -812,7 +900,7 @@ impl Island {
         let (ox, oy, w, h) = self.shape_rect(win_size, s, c.anchor_x, c.expand_up, now);
         // The menu panel's corner is concentric with its rows, but never below the pill's own half-height, so the
         // pill keeps its round ends while the menu opens and closes around it.
-        let corner = if self.menu { (MENU_ROW_R + MENU_PAD).max(self.pill_h / 2.0) } else { 30.0 };
+        let corner = if self.panel == Panel::Card { 30.0 } else { (MENU_ROW_R + MENU_PAD).max(self.pill_h / 2.0) };
         let radius = (h / 2.0).min(corner * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
         let pal = Palette::for_theme(c.light, c.art_frost.is_some());
@@ -827,10 +915,10 @@ impl Island {
         let ea = self.expanded_a.value(now);
         if ea > 0.01 {
             let eorig = self.expanded_origin(win_size, s, c.anchor_x, c.expand_up);
-            if self.menu {
-                self.render_menu(pm, t, c, eorig, ea, pal);
-            } else {
-                self.render_expanded(pm, t, c, eorig, ea, pal);
+            match self.panel {
+                Panel::Card => self.render_expanded(pm, t, c, eorig, ea, pal),
+                Panel::Menu => self.render_menu(pm, t, c, eorig, ea, pal),
+                Panel::Sources => self.render_sources(pm, t, c, eorig, ea, pal),
             }
         }
 
@@ -1093,9 +1181,44 @@ impl Island {
             }
         }
 
-        self.credit.layout(t, CREDIT, s, text_w, 1);
-        let cw = self.credit.width();
-        t.draw(pm, &self.credit, (x(EXPANDED_W / 2.0) - cw / 2.0, y(CREDIT_Y)), pal.secondary.alpha(a), clip, None);
+        // With a source list to open, the line reads as a dropdown: a chevron, and a pill on hover, press or focus.
+        let chevron = if self.has_sources() { 12.0 * s } else { 0.0 };
+        self.credit.layout(t, CREDIT, s, text_w - chevron, 1);
+        let cw = self.credit.width() + chevron;
+        self.credit_w = cw / s;
+        let (cx0, cy) = (x(EXPANDED_W / 2.0) - cw / 2.0, y(CREDIT_Y));
+        let col = if self.hover == Some(Hit::Credit) { pal.primary } else { pal.secondary };
+        if self.has_sources() {
+            let pill = || rrect(cx0 - 10.0 * s, cy - 4.0 * s, cw + 20.0 * s, 22.0 * s, 11.0 * s);
+            if self.pressed == Some(Hit::Credit) {
+                fill(pm, pill(), pal.line_hover_bg.alpha(2.0 * a));
+            } else if self.hover == Some(Hit::Credit) {
+                fill(pm, pill(), pal.line_hover_bg.alpha(a));
+            }
+            if self.focus == Some(Hit::Credit) {
+                stroke(pm, pill(), 2.0 * s, pal.focus_ring.alpha(a));
+            }
+            let (vx, vy) = (cx0 + cw - 4.0 * s, cy + CREDIT.line / 2.0 * s);
+            let mut pb = PathBuilder::new();
+            pb.move_to(vx - 3.5 * s, vy - 1.5 * s);
+            pb.line_to(vx, vy + 2.0 * s);
+            pb.line_to(vx + 3.5 * s, vy - 1.5 * s);
+            stroke(pm, pb.finish(), 1.4 * s, col.alpha(a));
+        }
+        t.draw(pm, &self.credit, (cx0, cy), col.alpha(a), clip, None);
+    }
+
+    /// Hover, press and focus look of a menu or source list row.
+    fn row_chrome(&self, pm: &mut Pixmap, hit: Hit, (rx, ry, rw): (f32, f32, f32), s: f32, a: f32, pal: Palette) {
+        let row = || rrect(rx, ry, rw, MENU_ROW_H * s, MENU_ROW_R * s);
+        if self.pressed == Some(hit) {
+            fill(pm, row(), pal.line_hover_bg.alpha(2.0 * a));
+        } else if self.hover == Some(hit) {
+            fill(pm, row(), pal.line_hover_bg.alpha(a));
+        }
+        if self.focus == Some(hit) {
+            stroke(pm, row(), 2.0 * s, pal.focus_ring.alpha(a));
+        }
     }
 
     fn render_menu(&mut self, pm: &mut Pixmap, t: &mut Text, c: &Ctx, orig: (f32, f32), a: f32, pal: Palette) {
@@ -1104,28 +1227,40 @@ impl Island {
         let clip = (eox, eoy, eox + MENU_W * s, eoy + MENU_H * s);
         let row_w = (MENU_W - 2.0 * MENU_PAD) * s;
         for (i, &(item, _)) in MENU.iter().enumerate() {
-            let hit = Hit::Menu(item);
             let (rx, ry) = (eox + MENU_PAD * s, eoy + (MENU_PAD + i as f32 * MENU_ROW_H) * s);
-            let row = || rrect(rx, ry, row_w, MENU_ROW_H * s, MENU_ROW_R * s);
-            if self.pressed == Some(hit) {
-                fill(pm, row(), pal.line_hover_bg.alpha(2.0 * a));
-            } else if self.hover == Some(hit) {
-                fill(pm, row(), pal.line_hover_bg.alpha(a));
-            }
-            if self.focus == Some(hit) {
-                stroke(pm, row(), 2.0 * s, pal.focus_ring.alpha(a));
-            }
+            self.row_chrome(pm, Hit::Menu(item), (rx, ry, row_w), s, a, pal);
             let label = &mut self.menu_labels[i];
             label.layout(t, MENU_LABEL, s, row_w - 44.0 * s, 1);
             let ty = ry + (MENU_ROW_H - MENU_LABEL.line) / 2.0 * s;
             t.draw(pm, label, (rx + 12.0 * s, ty), pal.primary.alpha(a), clip, None);
             if c.menu_checked[i] {
-                let (cx, cy) = (rx + row_w - 20.0 * s, ry + MENU_ROW_H / 2.0 * s);
-                let mut pb = PathBuilder::new();
-                pb.move_to(cx - 5.0 * s, cy);
-                pb.line_to(cx - 1.5 * s, cy + 3.5 * s);
-                pb.line_to(cx + 5.0 * s, cy - 4.0 * s);
-                stroke(pm, pb.finish(), 2.0 * s, pal.accent.alpha(a));
+                check_mark(pm, (rx + row_w - 20.0 * s, ry + MENU_ROW_H / 2.0 * s), s, pal.accent.alpha(a));
+            }
+        }
+    }
+
+    /// Source list: "Best match", then every source's lyrics best first, each tagged word- or line-timed.
+    fn render_sources(&mut self, pm: &mut Pixmap, t: &mut Text, c: &Ctx, orig: (f32, f32), a: f32, pal: Palette) {
+        let (eox, eoy) = orig;
+        let s = c.scale;
+        let (cols, rows, w, h) = self.sources_grid();
+        let clip = (eox, eoy, eox + w * s, eoy + h * s);
+        let row_w = (w - 2.0 * MENU_PAD) / cols as f32 * s;
+        for i in 0..self.source_rows.len() {
+            let (col, row) = (i / rows, i % rows);
+            let (rx, ry) = (eox + MENU_PAD * s + col as f32 * row_w, eoy + (MENU_PAD + row as f32 * MENU_ROW_H) * s);
+            self.row_chrome(pm, Hit::Source(i), (rx, ry, row_w), s, a, pal);
+            let (name, tag) = &mut self.source_rows[i];
+            // Tag left of the check mark, name in what is left.
+            let tag_right = rx + row_w - 34.0 * s;
+            tag.layout(t, SOURCE_TAG, s, 60.0 * s, 1);
+            let tw = tag.width();
+            name.layout(t, MENU_LABEL, s, (tag_right - tw - 8.0 * s - rx - 12.0 * s).max(1.0), 1);
+            let ty = ry + (MENU_ROW_H - MENU_LABEL.line) / 2.0 * s;
+            t.draw(pm, name, (rx + 12.0 * s, ty), pal.primary.alpha(a), clip, None);
+            t.draw(pm, tag, (tag_right - tw, ty), pal.secondary.alpha(a), clip, None);
+            if self.source_checked == i {
+                check_mark(pm, (rx + row_w - 20.0 * s, ry + MENU_ROW_H / 2.0 * s), s, pal.accent.alpha(a));
             }
         }
     }
@@ -1138,6 +1273,14 @@ impl Island {
             0.0
         }
     }
+}
+
+fn check_mark(pm: &mut Pixmap, (cx, cy): (f32, f32), s: f32, color: Rgba) {
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx - 5.0 * s, cy);
+    pb.line_to(cx - 1.5 * s, cy + 3.5 * s);
+    pb.line_to(cx + 5.0 * s, cy - 4.0 * s);
+    stroke(pm, pb.finish(), 2.0 * s, color);
 }
 
 fn box_y(win_h: f32, expand_up: bool, h: f32) -> f32 {
@@ -1337,7 +1480,7 @@ mod tests {
         let win = (850, 310);
         let before_down = isl.compact_rect(win, 1.0, 425.0, false);
         let before_up = isl.compact_rect(win, 1.0, 425.0, true);
-        isl.expand(now);
+        isl.open(now, Panel::Card);
         assert_eq!(isl.compact_rect(win, 1.0, 425.0, false), before_down);
         assert_eq!(isl.compact_rect(win, 1.0, 425.0, true), before_up);
         isl.collapse(now + Duration::from_millis(200));
@@ -1429,7 +1572,7 @@ mod tests {
                 assert!((r - (px + pw)).abs() < 0.01 && (r - anchor).abs() < 0.01, "right edge pinned");
             }
         }
-        isl.expand(now);
+        isl.open(now, Panel::Card);
         assert_eq!(isl.bubble_at(win, 1.0, anchor, true, (mx, top - BUBBLE_OFFSET - BUBBLE_R)), None, "never on the card");
     }
 
@@ -1474,7 +1617,7 @@ mod tests {
         assert_eq!(uy + uh, 310.0, "grows up from a fixed bottom edge");
         assert!(edge(&isl, true, uy + 2.0), "grows up: the top edge resizes");
         assert!(!edge(&isl, true, uy + uh - 2.0));
-        isl.expand(now);
+        isl.open(now, Panel::Card);
         assert!(!edge(&isl, false, y + h - 2.0), "the card doesn't resize");
     }
 
@@ -1521,7 +1664,7 @@ mod tests {
         assert_eq!(isl.hit_at(mid, BUTTON_Y, true, true, true), None);
         assert_eq!(isl.hit_at(mid, 193.0, true, true, true), None);
 
-        isl.expand(now);
+        isl.open(now, Panel::Card);
         assert_eq!(isl.hit_at(mid - 64.0, BUTTON_Y, true, true, true), Some(Hit::Button(Command::Previous)));
         assert_eq!(isl.hit_at(mid, BUTTON_Y, true, true, true), Some(Hit::Button(Command::PlayPause)));
         assert_eq!(isl.hit_at(mid + 64.0, BUTTON_Y, true, true, true), Some(Hit::Button(Command::Next)));
@@ -1551,7 +1694,7 @@ mod tests {
     fn move_focus_cycles_forward_backward_and_clears_on_collapse() {
         let now = Instant::now();
         let mut isl = Island::new(now);
-        isl.expand(now);
+        isl.open(now, Panel::Card);
 
         let all = [
             Hit::PrevLine,
@@ -1591,12 +1734,55 @@ mod tests {
             }
         }
 
-        isl.open_menu(now);
+        isl.open(now, Panel::Menu);
         let first = MENU_PAD + MENU_ROW_H / 2.0;
         assert_eq!(isl.hit_at(MENU_W / 2.0, first, true, true, true), Some(Hit::Menu(MenuItem::Hide)));
         let last = MENU_PAD + MENU_ROW_H * (MENU.len() as f32 - 0.5);
         assert_eq!(isl.hit_at(MENU_W / 2.0, last, true, true, true), Some(Hit::Menu(MenuItem::Quit)));
         assert_eq!(isl.hit_at(MENU_W / 2.0, MENU_H - 2.0, true, true, true), None);
         assert_eq!(isl.hit_at(MENU_W + 4.0, first, true, true, true), None);
+    }
+
+    #[test]
+    fn source_list_fits_the_canvas_and_rows_hit() {
+        use crate::model::{Lyrics, LyricsSet};
+        use std::sync::Arc;
+        let now = Instant::now();
+        let mut isl = Island::new(now);
+        let set = |n: usize, pinned: Option<usize>| LyricsSet {
+            all: (0..n).map(|i| Arc::new(Lyrics { lines: Vec::new(), source: format!("s{i}") })).collect(),
+            shown: pinned.unwrap_or(0),
+            pinned: pinned.is_some(),
+        };
+        let row_y = |r: usize| MENU_PAD + MENU_ROW_H * (r as f32 + 0.5);
+
+        // No lyrics: the card's source line is plain text.
+        isl.open(now, Panel::Card);
+        assert_eq!(isl.hit_at(EXPANDED_W / 2.0, CREDIT_Y + 7.0, true, true, true), None);
+        isl.set_sources(Some(&set(3, Some(1))), now);
+        assert_eq!(isl.hit_at(EXPANDED_W / 2.0, CREDIT_Y + 7.0, true, true, true), Some(Hit::Credit));
+        assert_eq!(isl.source_checked, 2, "the pick is checked, after the best match row");
+
+        // Up to a column of rows: one column; row 0 is the best match.
+        isl.open(now, Panel::Sources);
+        assert_eq!(isl.card_size(), (SOURCES_W, MENU_PAD * 2.0 + MENU_ROW_H * 4.0));
+        assert_eq!(isl.hit_at(SOURCES_W / 2.0, row_y(0), true, true, true), Some(Hit::Source(0)));
+        assert_eq!(isl.hit_at(SOURCES_W / 2.0, row_y(3), true, true, true), Some(Hit::Source(3)));
+        assert_eq!(isl.hit_at(SOURCES_W / 2.0, row_y(4), true, true, true), None);
+
+        // All twelve sources and the best match: two columns, still inside the card's height.
+        isl.set_sources(Some(&set(12, None)), now);
+        assert_eq!(isl.source_checked, 0, "no pick: the best match is checked");
+        let (w, h) = isl.card_size();
+        assert!(w <= EXPANDED_W && h <= EXPANDED_H, "{w}x{h}");
+        let rows = (13usize).div_ceil(2);
+        assert_eq!(isl.hit_at(MENU_PAD + 4.0, row_y(rows - 1), true, true, true), Some(Hit::Source(rows - 1)));
+        assert_eq!(isl.hit_at(w - MENU_PAD - 4.0, row_y(0), true, true, true), Some(Hit::Source(rows)));
+        assert_eq!(isl.hit_at(w - MENU_PAD - 4.0, row_y(rows - 1), true, true, true), None, "13 rows: last cell empty");
+
+        // A new song while the list is open: back to the card.
+        isl.set_sources(None, now);
+        assert_eq!(isl.panel, Panel::Card);
+        assert!(!isl.has_sources());
     }
 }

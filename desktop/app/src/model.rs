@@ -121,6 +121,27 @@ pub struct Lyrics {
     pub source: String,
 }
 
+/// Every source's lyrics that passed the checks for one song, best first, and the one on screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LyricsSet {
+    /// Never empty.
+    pub all: Vec<Arc<Lyrics>>,
+    /// Index into `all` of the lyrics on screen.
+    pub shown: usize,
+    /// The user picked `shown` from the source list: kept for this song on every later play.
+    pub pinned: bool,
+}
+
+impl LyricsSet {
+    pub fn one(lyrics: Lyrics) -> Self {
+        Self { all: vec![Arc::new(lyrics)], shown: 0, pinned: false }
+    }
+
+    pub fn current(&self) -> &Arc<Lyrics> {
+        &self.all[self.shown]
+    }
+}
+
 /// Decoded straight-alpha RGBA8 image.
 #[derive(Clone, Debug)]
 pub struct Rgba {
@@ -221,4 +242,6 @@ pub enum UiAction {
     SelectPlayer(Option<String>),
     /// New Players list (`Config::players`).
     SetPlayers(Vec<PlayerEntry>),
+    /// Show and remember this song's lyrics from `LyricsSet::all[i]`; None goes back to the best match.
+    PickLyrics(Option<usize>),
 }

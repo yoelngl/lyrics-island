@@ -26,7 +26,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::WindowId;
 
 use config::Config;
-use model::{ArtRef, Command, Lyrics, MediaEvent, PlayerState, Rgba, Theme, Track, UiAction, WindowKind};
+use model::{ArtRef, Command, LyricsSet, MediaEvent, PlayerState, Rgba, Theme, Track, UiAction, WindowKind};
 
 /// User intents from the tray menu and global hotkeys.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub enum Action {
 pub enum AppEvent {
     Media(MediaEvent),
     /// Fetch result tagged with the generation it was started for.
-    Lyrics(u64, Option<Lyrics>),
+    Lyrics(u64, Option<LyricsSet>),
     Art(u64, Option<Arc<Rgba>>),
     Action(Action),
     ConfigFileChanged,
@@ -76,6 +76,8 @@ struct App {
     tray: Option<tray::Tray>,
     hotkeys: Option<hotkeys::Hotkeys>,
     track: Option<Track>,
+    /// Every source's lyrics for `track` found so far, as the island shows them.
+    lyrics: Option<LyricsSet>,
     lyrics_gen: u64,
     cancel: Arc<AtomicBool>,
     art: Option<ArtRef>,
@@ -145,6 +147,7 @@ impl App {
     fn refetch_lyrics_for(&mut self, track: Option<&Track>) {
         self.cancel.store(true, Ordering::Relaxed);
         self.lyrics_gen += 1;
+        self.lyrics = None;
         if let Some(ui) = self.ui.as_mut() {
             ui.set_lyrics(None);
         }
@@ -289,6 +292,25 @@ impl App {
                     self.sync_all_and_save();
                 }
             }
+            UiAction::PickLyrics(pick) => self.pick_lyrics(pick),
+        }
+    }
+
+    /// Shows the picked source's lyrics (None: the best match again) and remembers the choice for this song. A
+    /// running lookup stops, so it can't replace the pick; the sources found until then stay in the list.
+    fn pick_lyrics(&mut self, pick: Option<usize>) {
+        let (Some(set), Some(track)) = (self.lyrics.as_mut(), self.track.as_ref()) else { return };
+        if pick.is_some_and(|i| i >= set.all.len()) {
+            return;
+        }
+        self.cancel.store(true, Ordering::Relaxed);
+        self.lyrics_gen += 1;
+        set.shown = pick.unwrap_or(0);
+        set.pinned = pick.is_some();
+        let (track, set) = (track.clone(), set.clone());
+        std::thread::spawn(move || lyrics::remember(&track, &set));
+        if let Some(ui) = self.ui.as_mut() {
+            ui.set_lyrics(self.lyrics.as_ref());
         }
     }
 
@@ -476,8 +498,9 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Lyrics(gen, lyrics) if gen == self.lyrics_gen => {
+                self.lyrics = lyrics;
                 if let Some(ui) = self.ui.as_mut() {
-                    ui.set_lyrics(lyrics.map(Arc::new));
+                    ui.set_lyrics(self.lyrics.as_ref());
                 }
             }
             AppEvent::Art(gen, img) if gen == self.art_gen => {
@@ -622,6 +645,7 @@ fn main() {
         tray: None,
         hotkeys: None,
         track: None,
+        lyrics: None,
         lyrics_gen: 0,
         cancel: Arc::new(AtomicBool::new(false)),
         art: None,

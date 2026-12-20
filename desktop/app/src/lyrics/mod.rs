@@ -5,7 +5,7 @@ mod text;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +13,7 @@ use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{Line, Lyrics, Track};
+use crate::model::{Line, Lyrics, LyricsSet, Track};
 use parse::{
     parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc, ttml_duration,
     DUR_TOLERANCE_S,
@@ -90,7 +90,7 @@ impl<'a> Query<'a> {
 
 #[derive(Serialize, Deserialize)]
 struct CacheEntry {
-    lyrics: Option<Lyrics>,
+    lyrics: Option<LyricsSet>,
     fetched_at_unix_ms: u64,
 }
 
@@ -105,10 +105,10 @@ fn longest_gap(lines: &[Line]) -> u64 {
 }
 
 impl CacheEntry {
-    /// Word-timed lyrics keep forever, line-only ones a day, misses an hour.
+    /// A user's pick and word-timed lyrics keep forever, line-only ones a day, misses an hour.
     fn fresh(&self, now_ms: u64) -> bool {
         let ttl = match &self.lyrics {
-            Some(l) if word_timed(&l.lines) => return true,
+            Some(set) if set.pinned || word_timed(&set.current().lines) => return true,
             Some(_) => LINE_ONLY_TTL_MS,
             None => NEGATIVE_TTL_MS,
         };
@@ -116,13 +116,35 @@ impl CacheEntry {
     }
 }
 
-/// Blocking lookup that hands `deliver` the best lyrics found (None: nothing synced), then, when those have no word
-/// timing, possibly once more with word-timed ones found by a retry. Delivers nothing once `cancel` gets set.
-pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliver: impl FnMut(Option<Lyrics>)) {
+/// Where a track's online lyrics are cached. Album is part of the key: Better Lyrics matches on it, so a
+/// late-arriving album is a different query.
+fn cache_path(track: &Track) -> Option<PathBuf> {
+    let (title, artist) = (clean_title(&track.title), clean_artist(&track.artist));
+    let dur = (track.length_ms + 500) / 1000;
+    // v13: every source's lyrics and the user's pick. Before: one source's, and older entries may hold another
+    // song's lyrics (text unchecked), a translation under each line, or video captions.
+    let key = format!("v13\n{artist}\n{title}\n{dur}\n{}", track.album);
+    let name = format!("{:016x}.json", fnv1a(key.as_bytes()));
+    dirs::cache_dir().map(|d| d.join("lyrics-island").join("desktop").join(name))
+}
+
+/// Saves the user's pick from the source list (or its reset to the best match) so later plays of the song show it.
+pub fn remember(track: &Track, set: &LyricsSet) {
+    if set.current().source != LOCAL_FILE {
+        store(cache_path(track).as_deref(), &Some(set.clone()));
+    }
+}
+
+const LOCAL_FILE: &str = "Local file";
+
+/// Blocking lookup. `deliver` gets every source's lyrics found so far (None: nothing synced) each time one more
+/// arrives, the one to show first, then, when the shown ones have no word timing, possibly once more with
+/// word-timed ones found by a retry. Delivers nothing once `cancel` gets set.
+pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliver: impl FnMut(Option<LyricsSet>)) {
     let title = clean_title(&track.title);
     let artist = clean_artist(&track.artist);
     if let Some(lines) = local(track, &title, &artist, lrc_dirs) {
-        return deliver(Some(Lyrics { lines, source: "Local file".into() }));
+        return deliver(Some(LyricsSet::one(Lyrics { lines, source: LOCAL_FILE.into() })));
     }
     let dur = (track.length_ms + 500) / 1000;
     let cancelled = || cancel.load(Ordering::Relaxed);
@@ -133,13 +155,7 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
         return deliver(None);
     }
 
-    // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
-    let cache = dirs::cache_dir().map(|d| {
-        // v12: older entries may hold another song's lyrics (text unchecked), a translation under each line, or
-        // video captions.
-        let key = format!("v12\n{artist}\n{title}\n{dur}\n{}", track.album);
-        d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
-    });
+    let cache = cache_path(track);
     let cached = cache.as_deref().and_then(read_cache);
     if let Some(e) = cached.as_ref().filter(|e| e.fresh(now_ms())) {
         return deliver(e.lyrics.clone());
@@ -162,23 +178,25 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
         lastwave,
         lrcmux,
     ];
-    let to_lyrics = |(lines, source): (Vec<Line>, &str)| Lyrics { lines, source: source.into() };
-    // All sources are asked at once; the first valid answer is shown right away, better ones replace it on arrival.
-    let mut shown = false;
-    let Some(found) = walk(&providers, &q, cancelled, |hit| {
-        shown = true;
-        deliver(Some(to_lyrics(hit.clone())));
+    // All sources are asked at once; each answer joins the list as it arrives, the first valid one is shown right
+    // away and a better one replaces it on arrival.
+    let mut last: Option<LyricsSet> = None;
+    let Some(ranked) = walk(&providers, &q, cancelled, |set| {
+        last = Some(set.clone());
+        deliver(last.clone());
     }) else {
         return;
     };
-    // A retry of line-only lyrics that finds nothing (offline, sources down) keeps them for another day.
-    let lyrics = found.map(to_lyrics).or(cached.and_then(|e| e.lyrics));
-    store(cache.as_deref(), &lyrics);
-    let had_words = lyrics.as_ref().is_some_and(|l| word_timed(&l.lines));
-    let had_any = lyrics.is_some();
-    if !shown {
-        deliver(lyrics);
+    // Cached with the best one to show next time. A retry of line-only lyrics that finds nothing (offline, sources
+    // down) keeps them for another day.
+    let best = (!ranked.is_empty()).then_some(LyricsSet { all: ranked, shown: 0, pinned: false });
+    let kept = best.or(cached.and_then(|e| e.lyrics));
+    store(cache.as_deref(), &kept);
+    if last.is_none() {
+        last = kept;
+        deliver(last.clone());
     }
+    let had_words = last.as_ref().is_some_and(|s| word_timed(&s.current().lines));
     if had_words {
         return;
     }
@@ -192,15 +210,19 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool, mut deliv
         std::thread::sleep(Duration::from_millis(100));
     }
     let retry: [fn(&Query) -> Found; 2] = [better, boidu];
+    let had_any = last.is_some();
     let upgrade = retry.iter().filter_map(|p| p(&q).and_then(|hit| vet(&q, hit))).find(|h| !had_any || word_timed(&h.0));
-    if let Some(hit) = upgrade.filter(|_| !cancelled()) {
-        let lyrics = Some(to_lyrics(hit));
-        store(cache.as_deref(), &lyrics);
-        deliver(lyrics);
+    if let Some((lines, source)) = upgrade.filter(|_| !cancelled()) {
+        // First in the list: word timing (or anything, where there was nothing) ranks above every line-only answer.
+        let mut all = vec![Arc::new(Lyrics { lines, source: source.into() })];
+        all.extend(last.map(|s| s.all).unwrap_or_default().into_iter().filter(|l| l.source != source));
+        let set = Some(LyricsSet { all, shown: 0, pinned: false });
+        store(cache.as_deref(), &set);
+        deliver(set);
     }
 }
 
-fn store(path: Option<&Path>, lyrics: &Option<Lyrics>) {
+fn store(path: Option<&Path>, lyrics: &Option<LyricsSet>) {
     let Some(path) = path else { return };
     let entry = CacheEntry { lyrics: lyrics.clone(), fetched_at_unix_ms: now_ms() };
     if let (Some(dir), Ok(json)) = (path.parent(), serde_json::to_vec(&entry)) {
@@ -359,14 +381,15 @@ fn worth_swapping(shown: &[Line], better: &[Line]) -> bool {
     word_timed(better) || (longest_gap(shown) >= 30_000 && longest_gap(better) < longest_gap(shown))
 }
 
-/// Asks every provider at once. The best answer by `rank` is returned when all have answered; `on_better` gets the
-/// first valid answer and each later one worth swapping in as soon as it arrives. None when cancelled.
+/// Asks every provider at once. Each valid answer joins a list ranked best first (`rank`) and `on_update` gets the
+/// list right away, showing the first answer and each later one worth swapping in (`worth_swapping`). Returns the
+/// full ranked list once all have answered. None when cancelled.
 fn walk(
     providers: &[Provider],
     q: &Query,
     cancelled: impl Fn() -> bool + Sync,
-    mut on_better: impl FnMut(&(Vec<Line>, &'static str)),
-) -> Option<Found> {
+    mut on_update: impl FnMut(&LyricsSet),
+) -> Option<Vec<Arc<Lyrics>>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         for (i, &provider) in providers.iter().enumerate() {
@@ -378,24 +401,27 @@ fn walk(
             });
         }
         drop(tx);
-        let mut best: Option<(usize, (Vec<Line>, &'static str))> = None;
-        let mut shown: Option<Vec<Line>> = None;
+        // (provider index, lyrics), best first; the provider index breaks ties.
+        let mut ranked: Vec<(usize, Arc<Lyrics>)> = Vec::new();
+        let mut shown: Option<Arc<Lyrics>> = None;
         for (i, hit) in rx {
             if cancelled() {
                 return None;
             }
-            let Some(hit) = hit else { continue };
-            if best.as_ref().is_some_and(|(bi, b)| rank(&b.0, *bi) <= rank(&hit.0, i)) {
-                continue;
+            let Some((lines, source)) = hit else { continue };
+            let key = rank(&lines, i);
+            let at = ranked.partition_point(|(j, l)| rank(&l.lines, *j) <= key);
+            let hit = Arc::new(Lyrics { lines, source: source.into() });
+            if shown.as_ref().is_none_or(|s| at == 0 && worth_swapping(&s.lines, &hit.lines)) {
+                shown = Some(hit.clone());
             }
-            if shown.as_ref().is_none_or(|s| worth_swapping(s, &hit.0)) {
-                on_better(&hit);
-                shown = Some(hit.0.clone());
-            }
-            best = Some((i, hit));
+            ranked.insert(at, (i, hit));
+            let all: Vec<_> = ranked.iter().map(|(_, l)| l.clone()).collect();
+            let shown = all.iter().position(|l| shown.as_ref().is_some_and(|s| Arc::ptr_eq(l, s))).unwrap_or(0);
+            on_update(&LyricsSet { all, shown, pinned: false });
         }
         // Sources that saw the cancel flag first sent nothing.
-        (!cancelled()).then(|| best.map(|(_, hit)| hit))
+        (!cancelled()).then(|| ranked.into_iter().map(|(_, l)| l).collect())
     })
 }
 
@@ -663,14 +689,15 @@ mod tests {
     fn walk_prefers_words_then_preferred_source() {
         let q = Query::new("t", "a", "", 1);
         q.lrclib.set(None).unwrap();
-        let source = |p: &[Provider]| walk(p, &q, || false, |_| {}).map(|f| f.map(|f| f.1));
-        assert_eq!(source(&[miss, line_a, line_b, word]), Some(Some("w")));
-        assert_eq!(source(&[line_a, miss, line_b]), Some(Some("a")), "equal answers: the earlier source");
-        assert_eq!(source(&[miss, line_b]), Some(Some("b")));
-        // Line-only results: the most fully timed wins over an earlier one with a long untimed stretch.
-        assert_eq!(source(&[sparse, dense]), Some(Some("dense")));
-        assert_eq!(source(&[dense, sparse]), Some(Some("dense")));
-        assert_eq!(source(&[miss]), Some(None));
+        let sources = |p: &[Provider]| {
+            walk(p, &q, || false, |_| {}).map(|all| all.iter().map(|l| l.source.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(sources(&[miss, line_a, line_b, word]), Some(vec!["w".into(), "a".into(), "b".into()]));
+        assert_eq!(sources(&[line_b, miss, line_a]), Some(vec!["b".into(), "a".into()]), "equals: earlier source first");
+        // Line-only results: the most fully timed ranks over an earlier one with a long untimed stretch.
+        assert_eq!(sources(&[sparse, dense]), Some(vec!["dense".into(), "sparse".into()]));
+        assert_eq!(sources(&[dense, sparse]), Some(vec!["dense".into(), "sparse".into()]));
+        assert_eq!(sources(&[miss]), Some(vec![]));
         assert!(walk(&[word], &q, || true, |_| {}).is_none());
     }
 
@@ -678,16 +705,17 @@ mod tests {
     fn walk_shows_the_first_answer_at_once_and_swaps_in_words() {
         let q = Query::new("t", "a", "", 1);
         q.lrclib.set(None).unwrap();
-        let mut shown = Vec::new();
-        let best = walk(&[slow_word, line_a, line_b], &q, || false, |h| shown.push(h.1));
-        assert_eq!(shown.len(), 2, "a quick line-only answer first, the word-timed one when it arrives: {shown:?}");
-        assert!(shown[0] == "a" || shown[0] == "b");
-        assert_eq!(shown[1], "slow");
-        assert_eq!(best.and_then(|b| b).map(|b| b.1), Some("slow"));
-        // A line-only answer that is not fuller than the shown one is not swapped in.
-        let mut shown = Vec::new();
-        walk(&[line_a, line_b], &q, || false, |h| shown.push(h.1));
-        assert_eq!(shown.len(), 1, "two equal answers: only the first to arrive is shown, got {shown:?}");
+        // Every arrival updates the list; what is shown only changes for a better answer.
+        let mut updates: Vec<(usize, String)> = Vec::new();
+        let best = walk(&[slow_word, line_a, line_b], &q, || false, |s| {
+            updates.push((s.all.len(), s.current().source.clone()))
+        });
+        assert_eq!(updates.len(), 3, "{updates:?}");
+        let first = updates[0].1.clone();
+        assert!(first == "a" || first == "b", "a quick line-only answer first: {updates:?}");
+        assert_eq!(updates[1], (2, first), "an equal answer joins the list without replacing the shown one");
+        assert_eq!(updates[2], (3, "slow".into()), "the word-timed one replaces it when it arrives");
+        assert_eq!(best.unwrap()[0].source, "slow");
     }
 
     #[test]
@@ -779,10 +807,13 @@ mod tests {
     fn cache_freshness() {
         let now = now_ms();
         let entry = |words: Option<bool>, age: u64| CacheEntry {
-            lyrics: words.map(|w| Lyrics { lines: lines(w), source: "s".into() }),
+            lyrics: words.map(|w| LyricsSet::one(Lyrics { lines: lines(w), source: "s".into() })),
             fetched_at_unix_ms: now - age,
         };
         assert!(entry(Some(true), 365 * LINE_ONLY_TTL_MS).fresh(now), "word-timed lyrics keep");
+        let mut picked = entry(Some(false), 365 * LINE_ONLY_TTL_MS);
+        picked.lyrics.as_mut().unwrap().pinned = true;
+        assert!(picked.fresh(now), "a user's pick keeps, also line-only");
         assert!(entry(Some(false), LINE_ONLY_TTL_MS - 1).fresh(now));
         assert!(!entry(Some(false), LINE_ONLY_TTL_MS + 1).fresh(now), "line-only lyrics are retried after a day");
         assert!(entry(None, NEGATIVE_TTL_MS - 1).fresh(now));
@@ -791,8 +822,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lyrics-island-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("c.json");
-        std::fs::write(&path, serde_json::to_vec(&entry(Some(false), 0)).unwrap()).unwrap();
-        assert!(read_cache(&path).unwrap().lyrics.is_some());
+        std::fs::write(&path, serde_json::to_vec(&picked).unwrap()).unwrap();
+        assert_eq!(read_cache(&path).unwrap().lyrics, picked.lyrics, "the pick survives a round trip");
         std::fs::write(&path, b"{not json").unwrap();
         assert!(read_cache(&path).is_none());
         std::fs::remove_dir_all(&dir).unwrap();

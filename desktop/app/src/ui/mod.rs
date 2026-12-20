@@ -27,10 +27,10 @@ use winit::window::{Window, WindowId, WindowLevel};
 
 use crate::config::Config;
 use crate::model::{
-    self, Command, Line, Lyrics, PlayerChoice, PlayerState, Status, Theme, UiAction, UiConfig, WindowKind,
+    self, Command, Line, Lyrics, LyricsSet, PlayerChoice, PlayerState, Status, Theme, UiAction, UiConfig, WindowKind,
 };
 use cursor::{Cursors, Pointer};
-use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MAX_ROWS, MENU};
+use island::{Bars, Hit, Island, MenuItem, Panel, EXPANDED_H, EXPANDED_W, MAX_ROWS, MENU};
 use settings::popup::{self, Btn, Phase, Popup};
 use settings::Settings;
 use text::Text;
@@ -346,8 +346,21 @@ impl Ui {
         }
     }
 
-    pub fn set_lyrics(&mut self, lyrics: Option<Arc<Lyrics>>) {
+    /// Shows `set`'s current lyrics and lists all of its sources. An update that only adds sources keeps the
+    /// lines on screen as they are.
+    pub fn set_lyrics(&mut self, set: Option<&LyricsSet>) {
+        let now = Instant::now();
+        self.isl.set_sources(set, now);
+        let lyrics = set.map(|s| s.current().clone());
         self.isl.credit.set(&lyrics.as_ref().map_or(String::new(), |l| format!("Lyrics · {}", l.source)));
+        let same = match (&lyrics, &self.lyrics) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same {
+            self.isl_s.redraw();
+            return;
+        }
         self.lyrics = lyrics;
         self.line_key = None;
         if self.compact_rows() != self.isl.rows {
@@ -447,9 +460,9 @@ impl Ui {
                         self.isl.pressed = None;
                     }
                 }
-                // Menu rows light up under the pointer.
-                let hover = if self.isl.expanded && self.isl.menu {
-                    self.hit_under().filter(|h| matches!(h, Hit::Menu(_)))
+                // Menu and source list rows, and the source line, light up under the pointer.
+                let hover = if self.isl.expanded {
+                    self.hit_under().filter(|h| matches!(h, Hit::Menu(_) | Hit::Source(_) | Hit::Credit))
                 } else {
                     None
                 };
@@ -531,10 +544,10 @@ impl Ui {
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. }
                 if self.point_in_island_shape(now) =>
             {
-                if self.isl.expanded && self.isl.menu {
+                if self.isl.expanded && self.isl.panel == Panel::Menu {
                     self.collapse(now);
                 } else {
-                    self.expand(now, true);
+                    self.expand(now, Panel::Menu);
                 }
             }
             _ => {}
@@ -984,16 +997,12 @@ impl Ui {
         self.isl_s.set_input_rect(Some(bounds), scale, self.cfg.click_through);
     }
 
-    /// Opens the now-playing card, or the right-click menu when `menu`.
-    fn expand(&mut self, now: Instant, menu: bool) {
-        if self.cfg.click_through || (self.isl.expanded && self.isl.menu == menu) {
+    /// Opens the now-playing card, the right-click menu or the source list.
+    fn expand(&mut self, now: Instant, panel: Panel) {
+        if self.cfg.click_through || (self.isl.expanded && self.isl.panel == panel) {
             return;
         }
-        if menu {
-            self.isl.open_menu(now);
-        } else {
-            self.isl.expand(now);
-        }
+        self.isl.open(now, panel);
         self.sync_bubbles(now);
         self.isl_s.window.focus_window();
     }
@@ -1048,7 +1057,7 @@ impl Ui {
 
     fn click(&mut self, el: &ActiveEventLoop, now: Instant) -> Option<UiAction> {
         if !self.isl.expanded {
-            self.expand(now, false);
+            self.expand(now, Panel::Card);
             return None;
         }
         match self.hit_under() {
@@ -1068,6 +1077,15 @@ impl Ui {
             Hit::NextLine => self.next_line_target_ms().map(|ms| self.seek(ms)),
             Hit::Progress => None,
             Hit::Menu(item) => self.activate_menu(el, item, now),
+            Hit::Credit => {
+                self.expand(now, Panel::Sources);
+                None
+            }
+            // Back to the card, showing the pick.
+            Hit::Source(row) => {
+                self.expand(now, Panel::Card);
+                Some(UiAction::PickLyrics(row.checked_sub(1)))
+            }
         }
     }
 
