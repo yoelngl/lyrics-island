@@ -2,6 +2,15 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
+## [0.4.6] - 2026-12-20
+
+- Pick the lyrics you trust: click **Lyrics · *source*** at the bottom of the expanded island to see every library that has lyrics for the song, each marked word-by-word ("words") or line-by-line ("lines"). Your pick shows right away and on every later play of the song; **Best match** goes back to the automatic choice.
+- A line stays up through long held notes instead of briefly flashing the song title.
+- Lyrics that carry a translation under every line are cleaned up whichever library they come from.
+- Video captions uploaded as lyrics (with tags like "[music]") are skipped.
+- The right-click menu's rounded corners now line up with the rows inside it.
+- Saved lyrics are looked up once more after updating.
+
 ## [0.4.5] - 2026-12-18
 
 - When an update is found, you also get a system notification, so you see it even if the update window is behind other windows. Click it to open the update window.
